@@ -1,0 +1,309 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0000000000000000000000C8 /* FairPlayPOCApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064 /* FairPlayPOCApp.swift */; };
+		0000000000000000000000C9 /* AxinomTestContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000065 /* AxinomTestContext.swift */; };
+		0000000000000000000000CA /* FairPlayKeyHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066 /* FairPlayKeyHandler.swift */; };
+		0000000000000000000000CB /* NativeVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000067 /* NativeVideoPlayer.swift */; };
+		0000000000000000000000CC /* PlaybackContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068 /* PlaybackContext.swift */; };
+		0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069 /* PlaybackDiagnostics.swift */; };
+		0000000000000000000000CE /* PlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A /* PlaybackUITests.swift */; };
+		0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B /* AmazonPlaybackContext.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		000000000000000000000027 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000002;
+			remoteInfo = FairPlayPOC;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		000000000000000000000005 /* FairPlayPOC.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FairPlayPOC.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000021 /* FairPlayPOCUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FairPlayPOCUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000064 /* FairPlayPOCApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FairPlayPOCApp.swift; path = App/FairPlayPOCApp.swift; sourceTree = "<group>"; };
+		000000000000000000000065 /* AxinomTestContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AxinomTestContext.swift; path = App/Playback/AxinomTestContext.swift; sourceTree = "<group>"; };
+		000000000000000000000066 /* FairPlayKeyHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FairPlayKeyHandler.swift; path = App/Playback/FairPlayKeyHandler.swift; sourceTree = "<group>"; };
+		000000000000000000000067 /* NativeVideoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeVideoPlayer.swift; path = App/Playback/NativeVideoPlayer.swift; sourceTree = "<group>"; };
+		000000000000000000000068 /* PlaybackContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackContext.swift; path = App/Playback/PlaybackContext.swift; sourceTree = "<group>"; };
+		000000000000000000000069 /* PlaybackDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackDiagnostics.swift; path = App/Playback/PlaybackDiagnostics.swift; sourceTree = "<group>"; };
+		00000000000000000000006A /* PlaybackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackUITests.swift; path = Tests/PlaybackUITests.swift; sourceTree = "<group>"; };
+		00000000000000000000006B /* AmazonPlaybackContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AmazonPlaybackContext.swift; path = App/Playback/AmazonPlaybackContext.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		000000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		000000000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000064 /* FairPlayPOCApp.swift */,
+				000000000000000000000065 /* AxinomTestContext.swift */,
+				000000000000000000000066 /* FairPlayKeyHandler.swift */,
+				000000000000000000000067 /* NativeVideoPlayer.swift */,
+				000000000000000000000068 /* PlaybackContext.swift */,
+				000000000000000000000069 /* PlaybackDiagnostics.swift */,
+				00000000000000000000006A /* PlaybackUITests.swift */,
+				00000000000000000000006B /* AmazonPlaybackContext.swift */,
+				000000000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		000000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000005 /* FairPlayPOC.app */,
+				000000000000000000000021 /* FairPlayPOCUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		000000000000000000000002 /* FairPlayPOC */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 00000000000000000000000A /* Build configuration list for PBXNativeTarget "FairPlayPOC" */;
+			buildPhases = (
+				000000000000000000000006 /* Sources */,
+				000000000000000000000007 /* Frameworks */,
+				000000000000000000000008 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FairPlayPOC;
+			productName = FairPlayPOC;
+			productReference = 000000000000000000000005 /* FairPlayPOC.app */;
+			productType = "com.apple.product-type.application";
+		};
+		000000000000000000000020 /* FairPlayPOCUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000023 /* Build configuration list for PBXNativeTarget "FairPlayPOCUITests" */;
+			buildPhases = (
+				000000000000000000000022 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				000000000000000000000026 /* PBXTargetDependency */,
+			);
+			name = FairPlayPOCUITests;
+			productName = FairPlayPOCUITests;
+			productReference = 000000000000000000000021 /* FairPlayPOCUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		000000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				LastSwiftUpdateCheck = 2600;
+				LastUpgradeCheck = 2600;
+				TargetAttributes = {
+					000000000000000000000020 = {
+						TestTargetID = 000000000000000000000002;
+					};
+				};
+			};
+			buildConfigurationList = 000000000000000000000009 /* Build configuration list for PBXProject "FairPlayPOC" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = de;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				de,
+				en,
+				Base,
+			);
+			mainGroup = 000000000000000000000003;
+			productRefGroup = 000000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				000000000000000000000002 /* FairPlayPOC */,
+				000000000000000000000020 /* FairPlayPOCUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		000000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		000000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000000C8 /* FairPlayPOCApp.swift in Sources */,
+				0000000000000000000000C9 /* AxinomTestContext.swift in Sources */,
+				0000000000000000000000CA /* FairPlayKeyHandler.swift in Sources */,
+				0000000000000000000000CB /* NativeVideoPlayer.swift in Sources */,
+				0000000000000000000000CC /* PlaybackContext.swift in Sources */,
+				0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */,
+				0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		000000000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0000000000000000000000CE /* PlaybackUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		000000000000000000000026 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000000000002 /* FairPlayPOC */;
+			targetProxy = 000000000000000000000027 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		00000000000000000000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = appletvos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		00000000000000000000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				SDKROOT = appletvos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Release;
+		};
+		00000000000000000000000D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = S4Z5FH29J4;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "FairPlay POC";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.playbacklab.FairPlayPOC;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Debug;
+		};
+		00000000000000000000000E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = S4Z5FH29J4;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "FairPlay POC";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.playbacklab.FairPlayPOC;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = Release;
+		};
+		000000000000000000000024 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.playbacklab.FairPlayPOCUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = FairPlayPOC;
+			};
+			name = Debug;
+		};
+		000000000000000000000025 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.playbacklab.FairPlayPOCUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = FairPlayPOC;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		000000000000000000000009 /* Build configuration list for PBXProject "FairPlayPOC" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000000B /* Debug */,
+				00000000000000000000000C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		00000000000000000000000A /* Build configuration list for PBXNativeTarget "FairPlayPOC" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				00000000000000000000000D /* Debug */,
+				00000000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000023 /* Build configuration list for PBXNativeTarget "FairPlayPOCUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000024 /* Debug */,
+				000000000000000000000025 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 000000000000000000000001 /* Project object */;
+}

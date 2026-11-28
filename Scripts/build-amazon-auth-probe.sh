@@ -1,0 +1,6 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .build
+xcrun swiftc -swift-version 5 -warnings-as-errors -module-cache-path .build/ModuleCache \
+    Tools/AmazonAuthProbe/{LWADeviceProbe,Main}.swift -o .build/amazon-auth-probe
