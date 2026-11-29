@@ -6,12 +6,16 @@ import SwiftUI
 @MainActor
 struct FairPlayPOCApp: App {
     var body: some Scene {
-        WindowGroup { PlaybackTestView() }
+        WindowGroup {
+            LibraryView(repository: LocalLibraryRepository(fileURL: Bundle.main.url(
+                forResource: "DemoLibrary", withExtension: "json"
+            )))
+        }
     }
 }
 
 @MainActor
-private struct PlaybackTestView: View {
+struct PlaybackTestView: View {
     @StateObject private var engine = NativeVideoPlayer()
     @State private var presentedPlayback: PlaybackPresentation?
 
@@ -57,6 +61,9 @@ private struct PlaybackTestView: View {
             NativePlayerView(engine: engine, presentation: presentation)
                 .ignoresSafeArea()
                 .onDisappear { engine.presentationDidDisappear(id: presentation.id) }
+        }
+        .onDisappear {
+            if presentedPlayback == nil { engine.stop() }
         }
     }
 
