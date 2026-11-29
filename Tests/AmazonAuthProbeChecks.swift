@@ -16,6 +16,12 @@ struct AmazonAuthProbeChecks {
             try await expiredAccessToken()
             try await publicChecks()
             print("PASS 11 LWA-Probeprüfungen mit isolierten Testdaten")
+            let audienceCount = try audienceEvidence()
+            let scopeCount = try scopeEvidence()
+            let primeCount = try primeServiceEvidence()
+            try await reportedGrant()
+            let failureCount = try await classificationAndHygiene()
+            print("PASS \(audienceCount + scopeCount + primeCount + 1 + failureCount) Gate-1B-Offlineprüfungen")
         } catch {
             print("FAIL LWA-Probeprüfung \((error as? Failure)?.code ?? 0)")
             exit(1)
@@ -29,7 +35,7 @@ struct AmazonAuthProbeChecks {
         ])
         let report = Report()
         let probe = probe(replies, report)
-        try await probe.run(clientID: client) { prompt in
+        let evidence = try await probe.run(clientID: client) { prompt in
             guard prompt.userCode == "A1-B2", prompt.verificationURI.host == "www.amazon.de" else {
                 throw Failure(code: 1)
             }
@@ -40,6 +46,8 @@ struct AmazonAuthProbeChecks {
               form.contains("scope=profile%3Auser_id"),
               requests.last?.value(forHTTPHeaderField: "Authorization") == "Bearer \(marker)",
               requests.allSatisfy({ $0.url?.host == "api.amazon.com" && $0.url?.query == nil }),
+              evidence.audience == .notTested, evidence.scope == .notReported,
+              !evidence.line.contains(client),
               report.codes == [.codeIssued, .authorizationPending, .tokenIssued, .accountSpecific],
               !report.lines.contains(where: { $0.contains(marker) || $0.contains("A1-B2") })
         else { throw Failure(code: 2) }
@@ -91,6 +99,113 @@ struct AmazonAuthProbeChecks {
               report.codes == [.unclassifiedHTTP, .invalidRequest],
               !report.lines.contains(where: { $0.contains(marker) })
         else { throw Failure(code: 12) }
+    }
+
+    private static func audienceEvidence() throws -> Int {
+        let cases: [(String?, LWAAudienceEvidence)] = [
+            (#"{"aud":"fixture-own-client","user_id":"fixture-sensitive"}"#, .confirmed),
+            (#"{"aud":"fixture-other-client"}"#, .mismatch),
+            (#"{"aud":"Fixture-own-client"}"#, .mismatch),
+            (#"{"user_id":"fixture-sensitive"}"#, .missing),
+            (#"{"aud":""}"#, .missing),
+            (#"{"aud":["fixture-own-client"]}"#, .malformed),
+            ("invalid JSON fixture-sensitive", .malformed),
+            (nil, .notTested)
+        ]
+        for (index, (body, expected)) in cases.enumerated() {
+            let data = body.map { Data($0.utf8) }
+            guard LWAAudienceEvidence.assess(tokenInfo: data, expectedClientID: client) == expected else {
+                throw Failure(code: 20 + index)
+            }
+        }
+        return cases.count
+    }
+
+    private static func scopeEvidence() throws -> Int {
+        let assess = LWAIdentityEvidence.Scope.assess
+        guard try assess(LWADeviceProbe.scope, LWADeviceProbe.scope) == .confirmed else {
+            throw Failure(code: 28)
+        }
+        guard try assess(nil, LWADeviceProbe.scope) == .notReported else { throw Failure(code: 29) }
+        do {
+            _ = try assess("profile:user_id postal_code", LWADeviceProbe.scope)
+            throw Failure(code: 30)
+        } catch LWAResult.invalidScope {
+            return 3
+        }
+    }
+
+    private static func primeServiceEvidence() throws -> Int {
+        typealias Gate = PrimeServiceGate
+        guard Gate.current.blocker == .noVerifiedOperation, Gate.current.observation == .notTested,
+              Gate.current.line == "gate_1b=BLOCKED reason=no_verified_prime_video_read_operation operation=NOT_TESTED prime_service_authorization=UNKNOWN"
+        else { throw Failure(code: 31) }
+
+        let blockers: [Gate.Blocker] = [.missingAuthorizationContract, .missingClientPermission, .userAuthorizationRequired]
+        let lines = blockers.map { Gate(blocker: $0, observation: .notTested).line }
+        guard Set(lines).count == blockers.count,
+              lines.allSatisfy({ $0.contains("operation=NOT_TESTED") }) else { throw Failure(code: 32) }
+
+        let cases: [(Int?, Gate.AccountEvidence, Gate.ReadObservation.FixtureResult)] = [
+            (200, .guestOrPublic, .guestOrPublic),
+            (200, .accountBinding, .accountSpecific),
+            (200, .unexpected, .unexpectedResponse),
+            (401, .accountBinding, .httpFailure),
+            (403, .guestOrPublic, .httpFailure),
+            (nil, .accountBinding, .transportFailure)
+        ]
+        for (index, (status, account, expected)) in cases.enumerated() {
+            let observation = Gate.ReadObservation.classifyFixture(httpStatus: status, account: account)
+            let line = Gate(blocker: .missingAuthorizationContract, observation: observation).line
+            guard observation == .fixture(expected), line.contains("gate_1b=BLOCKED"),
+                  line.contains("operation=OFFLINE_FIXTURE fixture_result=\(expected.rawValue)"),
+                  !line.contains("PASS") else { throw Failure(code: 33 + index) }
+        }
+        return 2 + cases.count
+    }
+
+    private static func reportedGrant() async throws {
+        let replies = Replay([
+            (codePath, 200, grant()), (tokenPath, 200, token(scope: "profile:user_id")),
+            (profilePath, 200, #"{"user_id":"fixture-sensitive"}"#)
+        ])
+        let evidence = try await probe(replies, Report()).run(clientID: client) { _ in }
+        let requests = await replies.requests
+        guard requests.map({ $0.url?.path }) == [codePath, tokenPath, profilePath],
+              requests.allSatisfy({ $0.url?.query == nil }),
+              evidence.line == "lwa_identity=CONFIRMED lwa_audience=NOT_TESTED lwa_scope=CONFIRMED lwa_token_type=BEARER lwa_expiration=VALID_AT_TOKEN_CHECK"
+        else { throw Failure(code: 39) }
+    }
+
+    private static func classificationAndHygiene() async throws -> Int {
+        try await rejects([(codePath, 403, problem(marker))], result: .unclassifiedHTTP, count: 1, code: 40)
+        try await rejects([(codePath, 403, problem("insufficient_scope"))], result: .insufficientScope, count: 1, code: 41)
+        try await rejects([
+            (codePath, 200, grant()), (tokenPath, 200, token()), (profilePath, 200, #"{"guest":true}"#)
+        ], result: .malformedResponse, count: 3, code: 42)
+
+        let report = Report()
+        let failed = LWADeviceProbe(send: { _ in
+            throw NSError(domain: marker, code: -1, userInfo: [NSLocalizedDescriptionKey: marker])
+        }, report: { report.add($0) })
+        do {
+            try await failed.run(clientID: client) { _ in throw Failure(code: 43) }
+            throw Failure(code: 43)
+        } catch LWAResult.transportFailed {
+            guard report.lines == ["service=api.amazon.com operation=device_authorization http=none result=transport_failed"]
+            else { throw Failure(code: 43) }
+        }
+
+        let cancelledReport = Report()
+        let cancelled = LWADeviceProbe(send: { _ in throw CancellationError() },
+                                       report: { cancelledReport.add($0) })
+        do {
+            try await cancelled.run(clientID: client) { _ in throw Failure(code: 44) }
+            throw Failure(code: 44)
+        } catch is CancellationError {
+            guard cancelledReport.lines.isEmpty else { throw Failure(code: 44) }
+        }
+        return 5
     }
 
     private static func rejects(

@@ -4,8 +4,13 @@ import Foundation
 struct AmazonAuthProbeMain {
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == ["--gate-status"] {
+            print("gate_1a=NOT_TESTED")
+            print(PrimeServiceGate.current.line)
+            return
+        }
         guard arguments == ["--login"] || arguments == ["--public-checks"] else {
-            print("Aufruf: amazon-auth-probe --public-checks | --login")
+            print("Aufruf: amazon-auth-probe --gate-status | --public-checks | --login")
             exit(2)
         }
         let session = LWAHTTPSession.create()
@@ -17,11 +22,13 @@ struct AmazonAuthProbeMain {
         do {
             if arguments == ["--public-checks"] {
                 try await probe.publicChecks()
-                print("gate_1a=NOT_TESTED gate_1b=NOT_TESTED")
+                print("gate_1a=NOT_TESTED")
+                print(PrimeServiceGate.current.line)
             } else {
-                try await login(using: probe)
+                let evidence = try await login(using: probe)
                 print("gate_1a=PASS evidence=authenticated_lwa_profile requested_scope=\(LWADeviceProbe.scope)")
-                print("gate_1b=BLOCKED reason=no_verified_prime_video_read_operation")
+                print(evidence.line)
+                print(PrimeServiceGate.current.line)
                 print("local_session=ended")
             }
             session.finishTasksAndInvalidate()
@@ -32,18 +39,19 @@ struct AmazonAuthProbeMain {
             if arguments == ["--login"], result == .missingClient || result == .displayUnavailable {
                 print("gate_1a=BLOCKED")
             }
+            print(PrimeServiceGate.current.line)
             exit(1)
         }
     }
 
-    private static func login(using probe: LWADeviceProbe) async throws {
+    private static func login(using probe: LWADeviceProbe) async throws -> LWAIdentityEvidence {
         guard let clientID = ProcessInfo.processInfo.environment["FAIRPLAYPOC_LWA_DEVICE_CLIENT_ID"],
               !clientID.isEmpty else { throw LWAResult.missingClient }
         // Amazon's one-time user pairing code belongs on the interactive display.
         // Standard output contains only the sanitized protocol report.
         guard let terminal = FileHandle(forWritingAtPath: "/dev/tty") else { throw LWAResult.displayUnavailable }
         defer { try? terminal.close() }
-        try await probe.run(clientID: clientID) { prompt in
+        return try await probe.run(clientID: clientID) { prompt in
             let message = """
             Öffne auf deinem zweiten Gerät: \(prompt.verificationURI.absoluteString)
             Kopplungscode: \(prompt.userCode)
