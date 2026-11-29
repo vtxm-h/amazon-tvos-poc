@@ -1,0 +1,424 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "demonstration",
+    "id": "demo-katalog-v1"
+  },
+  "titles": [
+    {
+      "id": "film-gezeiten",
+      "kind": "movie",
+      "title": "Am Rand der Gezeiten",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-01",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "originalTitle": "The Edge of the Tide",
+      "releaseYear": 2022,
+      "poster": "tide",
+      "durationMinutes": 108,
+      "synopsis": "Eine Kartografin zeichnet die Küste ihrer Heimat neu, als sich nach einem Wintersturm die Grenzen zwischen Land und Wasser verschieben.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-archiv-kino",
+      "kind": "movie",
+      "title": "Archiv aus Glas",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-02",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2019,
+      "poster": "frost",
+      "edition": {
+        "id": "kino",
+        "name": "Kinofassung"
+      },
+      "durationMinutes": 96,
+      "synopsis": "Ein stillgelegtes Archiv birgt Filmaufnahmen einer Stadt, die sich an ihre eigene Geschichte kaum noch erinnert.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-archiv-studio",
+      "kind": "movie",
+      "title": "Archiv aus Glas",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-02",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2019,
+      "poster": "violet",
+      "edition": {
+        "id": "studio",
+        "name": "Studiofassung"
+      },
+      "durationMinutes": 113,
+      "synopsis": "Die längere Fassung folgt auch der Restauratorin, die das Archiv vor dem Abriss bewahren will.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-dach",
+      "kind": "movie",
+      "title": "Das Dach der Stadt",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-04",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2016,
+      "poster": "ember",
+      "durationMinutes": 102,
+      "synopsis": "Drei Nachbarn legen über den Dächern einer Großstadt einen Garten an.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-fenster",
+      "kind": "movie",
+      "title": "Fenster zum Winter",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-05",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2008,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-gegend",
+      "kind": "movie",
+      "title": "Gegend ohne Karten",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-06",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2024,
+      "poster": "moss",
+      "durationMinutes": 91,
+      "synopsis": "Ein Fernbus fährt in einen Landstrich, dessen Haltestellen aus allen Fahrplänen verschwunden sind.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-kiesspur",
+      "kind": "movie",
+      "title": "Kiesspur",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-07",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2021,
+      "poster": "dusk",
+      "durationMinutes": 88,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-lichtung",
+      "kind": "movie",
+      "title": "Lichtung bei Nacht",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-08",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2014,
+      "poster": "moss",
+      "durationMinutes": 117,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-morgen",
+      "kind": "movie",
+      "title": "Morgen im Depot",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-09",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "poster": "ember",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-stern",
+      "kind": "movie",
+      "title": "Stern über Nord",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-10",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "releaseYear": 2025,
+      "poster": "violet",
+      "durationMinutes": 129,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "serie-insel",
+      "kind": "series",
+      "title": "Inselprotokolle",
+      "releaseYear": 2021,
+      "poster": "tide",
+      "synopsis": "Auf einer kleinen Insel erzählen Wetterprotokolle von Veränderungen, die ihre Bewohner erst Jahre später bemerken.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "serie-linie",
+      "kind": "series",
+      "title": "Linie Sieben",
+      "releaseYear": 2018,
+      "poster": "ember",
+      "synopsis": "Jede Fahrt mit der letzten Straßenbahn erzählt eine andere Geschichte der Stadt.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "serie-orbit",
+      "kind": "series",
+      "title": "Orbit der Stille",
+      "releaseYear": 2023,
+      "poster": "dusk",
+      "synopsis": "Ein Team verfolgt ein langsam driftendes Signal weit außerhalb seiner geplanten Umlaufbahn.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s1",
+      "kind": "season",
+      "title": "Die Ankunft",
+      "parentID": "serie-insel",
+      "number": 1,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s1-e1",
+      "kind": "episode",
+      "title": "Das Wetterfenster",
+      "parentID": "insel-s1",
+      "number": 1,
+      "durationMinutes": 46,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s1-e2",
+      "kind": "episode",
+      "title": "Die Nordseite",
+      "parentID": "insel-s1",
+      "number": 2,
+      "durationMinutes": 44,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s1-e3",
+      "kind": "episode",
+      "title": "Stromwechsel",
+      "parentID": "insel-s1",
+      "number": 3,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s2",
+      "kind": "season",
+      "title": "Die zweite Karte",
+      "parentID": "serie-insel",
+      "number": 2,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s2-e1",
+      "kind": "episode",
+      "title": "Flaches Wasser",
+      "parentID": "insel-s2",
+      "number": 1,
+      "durationMinutes": 49,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "insel-s2-e2",
+      "kind": "episode",
+      "title": "Die Markierung",
+      "parentID": "insel-s2",
+      "number": 2,
+      "durationMinutes": 47,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "linie-s1",
+      "kind": "season",
+      "title": "Die Nachtschicht",
+      "parentID": "serie-linie",
+      "number": 1,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "linie-s1-e1",
+      "kind": "episode",
+      "title": "Endstation",
+      "parentID": "linie-s1",
+      "number": 1,
+      "durationMinutes": 26,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "linie-s1-e2",
+      "kind": "episode",
+      "title": "Fundbüro",
+      "parentID": "linie-s1",
+      "number": 2,
+      "durationMinutes": 24,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "orbit-s1",
+      "kind": "season",
+      "title": "Die Messung",
+      "parentID": "serie-orbit",
+      "number": 1,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "orbit-s1-e1",
+      "kind": "episode",
+      "title": "Nullpunkt",
+      "parentID": "orbit-s1",
+      "number": 1,
+      "durationMinutes": 51,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "orbit-s1-e2",
+      "kind": "episode",
+      "title": "Fernfeld",
+      "parentID": "orbit-s1",
+      "number": 2,
+      "durationMinutes": 52,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "orbit-s2",
+      "kind": "season",
+      "title": "Die Antwort",
+      "parentID": "serie-orbit",
+      "number": 2,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "orbit-s2-e1",
+      "kind": "episode",
+      "title": "Erster Kontakt",
+      "parentID": "orbit-s2",
+      "number": 1,
+      "durationMinutes": 48,
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    }
+  ],
+  "acquisitions": [
+    {
+      "id": "kauf-film-gezeiten",
+      "titleID": "film-gezeiten",
+      "kind": "purchase",
+      "date": "2023-02-19"
+    },
+    {
+      "id": "kauf-film-archiv-kino",
+      "titleID": "film-archiv-kino",
+      "kind": "purchase",
+      "date": "2020-10-02"
+    },
+    {
+      "id": "kauf-film-archiv-studio",
+      "titleID": "film-archiv-studio",
+      "kind": "purchase",
+      "date": "2025-05-04"
+    },
+    {
+      "id": "kauf-film-dach",
+      "titleID": "film-dach",
+      "kind": "purchase",
+      "date": "2021-01-31"
+    },
+    {
+      "id": "kauf-film-kiesspur",
+      "titleID": "film-kiesspur",
+      "kind": "purchase",
+      "date": "2022-03-20"
+    },
+    {
+      "id": "kauf-film-fenster",
+      "titleID": "film-fenster",
+      "kind": "purchase"
+    },
+    {
+      "id": "kauf-insel-s1",
+      "titleID": "insel-s1",
+      "kind": "purchase",
+      "date": "2021-03-15"
+    },
+    {
+      "id": "kauf-insel-s2-e1",
+      "titleID": "insel-s2-e1",
+      "kind": "purchase",
+      "date": "2025-06-18"
+    },
+    {
+      "id": "kauf-linie-s1-e2",
+      "titleID": "linie-s1-e2",
+      "kind": "purchase",
+      "date": "2022-07-14"
+    },
+    {
+      "id": "kauf-film-stern",
+      "titleID": "film-stern",
+      "kind": "purchase",
+      "date": "2025-07-08"
+    }
+  ]
+}

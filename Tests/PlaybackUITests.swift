@@ -44,7 +44,7 @@ final class PlaybackUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.buttons["HLS ohne DRM"].waitForExistence(timeout: 10))
+        openPlaybackTests(in: app)
         return app
     }
 
