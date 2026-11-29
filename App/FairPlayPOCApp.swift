@@ -7,9 +7,13 @@ import SwiftUI
 struct FairPlayPOCApp: App {
     var body: some Scene {
         WindowGroup {
-            LibraryView(repository: LocalLibraryRepository(fileURL: Bundle.main.url(
-                forResource: "DemoLibrary", withExtension: "json"
-            )))
+            LibraryView(
+                repository: LocalLibraryRepository(fileURL: Bundle.main.url(forResource: "DemoLibrary", withExtension: "json")),
+                primeSource: DemoPrimeCatalogSource(repository: LocalLibraryRepository(fileURL: Bundle.main.url(
+                    forResource: "DemoPrimeLibrary", withExtension: "json"
+                ))),
+                provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace
+            )
         }
     }
 }

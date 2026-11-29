@@ -38,7 +38,7 @@ struct LibrarySource: Decodable, Equatable, Sendable {
 }
 
 struct LibraryProviderID: Decodable, Hashable, Sendable {
-    enum Namespace: String, Decodable, Sendable {
+    enum Namespace: String, Codable, Sendable {
         case synthetic, asin, gti
     }
 
@@ -52,7 +52,7 @@ struct LibraryTitle: Decodable, Identifiable, Sendable {
         case movie, series, season, episode
     }
 
-    enum Poster: String, Decodable, Sendable {
+    enum Poster: String, Codable, Sendable {
         case dusk, ember, tide, moss, violet, frost
     }
 
@@ -202,9 +202,10 @@ struct LibraryCatalog: Sendable {
 
     func purchases(for id: LibraryID) -> [LibraryAcquisition] { purchasesByTitle[id] ?? [] }
 
-    func browse(filter: LibraryFilter, sort: LibrarySort) -> [LibraryTitle] {
+    func browse(filter: LibraryFilter, sort: LibrarySort, purchasedOnly: Bool = false) -> [LibraryTitle] {
         let locale = Locale(identifier: "de_DE")
         return titles.filter { title in
+            if purchasedOnly && !hasPurchaseEvidence(for: title) { return false }
             switch filter {
             case .all: return title.kind == .movie || title.kind == .series
             case .movies: return title.kind == .movie
@@ -223,6 +224,14 @@ struct LibraryCatalog: Sendable {
                 second.title, options: [.caseInsensitive, .diacriticInsensitive, .numeric], locale: locale
             )
             return comparison == .orderedSame ? first.id < second.id : comparison == .orderedAscending
+        }
+    }
+
+    private func hasPurchaseEvidence(for title: LibraryTitle) -> Bool {
+        if !purchases(for: title.id).isEmpty { return true }
+        guard title.kind == .series else { return false }
+        return children(of: title.id).contains { season in
+            !purchases(for: season.id).isEmpty || children(of: season.id).contains { !purchases(for: $0.id).isEmpty }
         }
     }
 

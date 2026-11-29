@@ -22,6 +22,10 @@
 		0000000000000000000000D4 /* LibraryTitleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000070 /* LibraryTitleView.swift */; };
 		0000000000000000000000D5 /* DemoLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000071 /* DemoLibrary.json */; };
 		0000000000000000000000D6 /* LibraryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000072 /* LibraryUITests.swift */; };
+		0000000000000000000000D7 /* PrimeCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000073 /* PrimeCatalog.swift */; };
+		0000000000000000000000D8 /* DemoPrimeCatalogSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000074 /* DemoPrimeCatalogSource.swift */; };
+		0000000000000000000000D9 /* PrimeFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* PrimeFavorites.swift */; };
+		0000000000000000000000DA /* DemoPrimeLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000076 /* DemoPrimeLibrary.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -52,6 +56,10 @@
 		000000000000000000000070 /* LibraryTitleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryTitleView.swift; path = App/Library/LibraryTitleView.swift; sourceTree = "<group>"; };
 		000000000000000000000071 /* DemoLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoLibrary.json; path = App/Library/Resources/DemoLibrary.json; sourceTree = "<group>"; };
 		000000000000000000000072 /* LibraryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryUITests.swift; path = Tests/LibraryUITests.swift; sourceTree = "<group>"; };
+		000000000000000000000073 /* PrimeCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrimeCatalog.swift; path = App/Library/Prime/PrimeCatalog.swift; sourceTree = "<group>"; };
+		000000000000000000000074 /* DemoPrimeCatalogSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DemoPrimeCatalogSource.swift; path = App/Library/Prime/DemoPrimeCatalogSource.swift; sourceTree = "<group>"; };
+		000000000000000000000075 /* PrimeFavorites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrimeFavorites.swift; path = App/Library/Prime/PrimeFavorites.swift; sourceTree = "<group>"; };
+		000000000000000000000076 /* DemoPrimeLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoPrimeLibrary.json; path = App/Library/Resources/DemoPrimeLibrary.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -83,6 +91,10 @@
 				000000000000000000000070 /* LibraryTitleView.swift */,
 				000000000000000000000071 /* DemoLibrary.json */,
 				000000000000000000000072 /* LibraryUITests.swift */,
+				000000000000000000000073 /* PrimeCatalog.swift */,
+				000000000000000000000074 /* DemoPrimeCatalogSource.swift */,
+				000000000000000000000075 /* PrimeFavorites.swift */,
+				000000000000000000000076 /* DemoPrimeLibrary.json */,
 				000000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -172,6 +184,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0000000000000000000000D5 /* DemoLibrary.json in Resources */,
+				0000000000000000000000DA /* DemoPrimeLibrary.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -190,6 +203,9 @@
 				0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */,
 				0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */,
 				0000000000000000000000D4 /* LibraryTitleView.swift in Sources */,
+				0000000000000000000000D9 /* PrimeFavorites.swift in Sources */,
+				0000000000000000000000D8 /* DemoPrimeCatalogSource.swift in Sources */,
+				0000000000000000000000D7 /* PrimeCatalog.swift in Sources */,
 				0000000000000000000000D3 /* LibraryPoster.swift in Sources */,
 				0000000000000000000000D2 /* LibraryView.swift in Sources */,
 				0000000000000000000000D1 /* LibraryRepository.swift in Sources */,

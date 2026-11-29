@@ -1,0 +1,245 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "demonstration",
+    "id": "demo-prime-v1"
+  },
+  "titles": [
+    {
+      "id": "film-gezeiten",
+      "kind": "movie",
+      "title": "Am Rand der Gezeiten",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-01",
+          "marketplace": "DE-demo"
+        }
+      ],
+      "originalTitle": "The Edge of the Tide",
+      "releaseYear": 2022,
+      "poster": "tide",
+      "durationMinutes": 108,
+      "synopsis": "Eine Kartografin zeichnet die Küste ihrer Heimat neu, als sich nach einem Wintersturm die Grenzen zwischen Land und Wasser verschieben.",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-prime-kompass",
+      "kind": "movie",
+      "title": "Der Kompass im Schnee",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2023,
+      "poster": "frost",
+      "durationMinutes": 103,
+      "synopsis": "Eine Vermesserin sucht mit einer alten Karte den höchsten Pass eines erfundenen Gebirges."
+    },
+    {
+      "id": "film-prime-wind",
+      "kind": "movie",
+      "title": "Wind über Kobalt",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2021,
+      "poster": "tide"
+    },
+    {
+      "id": "film-prime-zug",
+      "kind": "movie",
+      "title": "Der Zug nach Nirgends",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2019,
+      "poster": "dusk"
+    },
+    {
+      "id": "film-prime-riff-kino",
+      "kind": "movie",
+      "title": "Riff aus Licht",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2024,
+      "poster": "violet",
+      "edition": {
+        "id": "kino",
+        "name": "Kinofassung"
+      },
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "riff-aus-licht",
+          "marketplace": "DE-demo"
+        }
+      ]
+    },
+    {
+      "id": "film-prime-riff-studio",
+      "kind": "movie",
+      "title": "Riff aus Licht",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2024,
+      "poster": "ember",
+      "edition": {
+        "id": "studio",
+        "name": "Studiofassung"
+      },
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "riff-aus-licht",
+          "marketplace": "DE-demo"
+        }
+      ]
+    },
+    {
+      "id": "prime-demo-rental",
+      "kind": "movie",
+      "title": "Leihangebot im Demonstrationskatalog",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "prime-demo-channel",
+      "kind": "movie",
+      "title": "Zusatzkanal im Demonstrationskatalog",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-prime-garten",
+      "kind": "movie",
+      "title": "Der Garten unter Eis",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "film-prime-karte",
+      "kind": "movie",
+      "title": "Karte ohne Norden",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2020,
+      "poster": "moss"
+    },
+    {
+      "id": "film-prime-echo",
+      "kind": "movie",
+      "title": "Echo der Tiefsee",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2022,
+      "poster": "tide"
+    },
+    {
+      "id": "film-prime-echo-neu",
+      "kind": "movie",
+      "title": "Echo der Tiefsee",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2025,
+      "poster": "ember"
+    },
+    {
+      "id": "film-prime-laterne",
+      "kind": "movie",
+      "title": "Die letzte Laterne",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "poster": "ember"
+    },
+    {
+      "id": "prime-demo-storefront",
+      "kind": "movie",
+      "title": "Öffentliches Angebot im Demonstrationskatalog",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "prime-demo-purchase",
+      "kind": "movie",
+      "title": "Kaufangebot im Demonstrationskatalog",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown"
+    },
+    {
+      "id": "serie-prime-kiesel",
+      "kind": "series",
+      "title": "Kiesel im All",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2025,
+      "poster": "dusk",
+      "synopsis": "Ein Team kartiert das Trümmerfeld einer verlassenen Umlaufbahn."
+    },
+    {
+      "id": "kiesel-s1",
+      "kind": "season",
+      "title": "Koordinaten 1",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "parentID": "serie-prime-kiesel",
+      "number": 1
+    },
+    {
+      "id": "kiesel-s1-e1",
+      "kind": "episode",
+      "title": "Auf der Umlaufbahn",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "parentID": "kiesel-s1",
+      "number": 1,
+      "durationMinutes": 45
+    },
+    {
+      "id": "kiesel-s1-e2",
+      "kind": "episode",
+      "title": "Die zweite Sonde",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "parentID": "kiesel-s1",
+      "number": 2,
+      "durationMinutes": 46
+    },
+    {
+      "id": "kiesel-s2",
+      "kind": "season",
+      "title": "Koordinaten 2",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "parentID": "serie-prime-kiesel",
+      "number": 2
+    },
+    {
+      "id": "kiesel-s2-e1",
+      "kind": "episode",
+      "title": "Leeres Signal",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "parentID": "kiesel-s2",
+      "number": 1,
+      "durationMinutes": 45
+    },
+    {
+      "id": "kiesel-s2-e2",
+      "kind": "episode",
+      "title": "Das helle Feld",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "parentID": "kiesel-s2",
+      "number": 2,
+      "durationMinutes": 46
+    },
+    {
+      "id": "serie-prime-blau",
+      "kind": "series",
+      "title": "Blaue Station",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "releaseYear": 2024,
+      "poster": "tide"
+    }
+  ],
+  "acquisitions": []
+}

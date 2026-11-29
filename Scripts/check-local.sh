@@ -13,4 +13,8 @@ if [[ ${1:-unit} == unit ]]; then
     xcrun swiftc -swift-version 5 -warnings-as-errors -module-cache-path .build/ModuleCache \
         App/Library/{LibraryCatalog,LibraryRepository}.swift Tests/LibraryCatalogChecks.swift -o .build/library-checks
     .build/library-checks
+    xcrun swiftc -swift-version 5 -warnings-as-errors -module-cache-path .build/ModuleCache \
+        App/Library/{LibraryCatalog,LibraryRepository}.swift App/Library/Prime/*.swift \
+        Tests/PrimeLibraryChecks.swift -o .build/prime-library-checks
+    .build/prime-library-checks
 fi

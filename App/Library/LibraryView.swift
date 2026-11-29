@@ -2,12 +2,14 @@ import SwiftUI
 
 enum LibraryRoute: Hashable {
     case title(LibraryID)
+    case prime(PrimeContentID, child: LibraryID? = nil)
     case playbackTests
 }
 
 @MainActor
 struct LibraryView: View {
     let repository: any LibraryRepository
+    private let favoritesStore: PrimeFavoritesStore
 
     private enum LoadState {
         case loading
@@ -16,22 +18,41 @@ struct LibraryView: View {
     }
 
     private enum Focus: Hashable {
-        case poster(LibraryID)
-        case filter(LibraryFilter)
-        case sort
-        case playbackTests
-        case retry
+        case poster(LibraryRoute), tab(LibraryTab), sort, playbackTests, retry
+        case favorites, refresh, nextPage
     }
 
+    private struct Tile: Identifiable {
+        let title: LibraryTitle
+        let id: LibraryRoute
+        var primeItem: PrimeCatalogItem?
+        var availability: PrimeAvailability?
+        var bookmarked = false
+    }
+
+    @StateObject private var pager: PrimeCatalogPager
     @State private var state = LoadState.loading
     @State private var path: [LibraryRoute] = []
-    @State private var visibleTitles: [LibraryTitle] = []
-    @State private var filter = LibraryFilter.all
+    @State private var purchased: [Tile] = []
+    @State private var tab = LibraryTab.movies
     @State private var sort = LibrarySort.title
+    @State private var favoriteTabs: Set<PrimeMediaKind> = []
+    @State private var bookmarks: [PrimeFavorite] = []
+    @State private var bookmarkError: PrimeFavoriteError?
+    @State private var changingBookmark = false
+    @State private var selectedPrime: PrimeCatalogItem?
+    @State private var lastPoster: [LibraryTab: LibraryRoute] = [:]
     @State private var retry = 0
     @State private var didPlaceInitialFocus = false
     @State private var returningFrom: Focus?
     @FocusState private var focus: Focus?
+
+    init(repository: any LibraryRepository, primeSource: any PrimeCatalogSource, provider: LibraryID, marketplace: LibraryID,
+         favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore()) {
+        self.repository = repository
+        self.favoritesStore = favoritesStore
+        _pager = StateObject(wrappedValue: PrimeCatalogPager(source: primeSource, provider: provider, marketplace: marketplace))
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -40,14 +61,19 @@ struct LibraryView: View {
                 let columns = max(1, min(6, Int((width + 26) / (235 + 26))))
                 VStack(alignment: .leading, spacing: 22) {
                     header
-                    switch state {
-                    case .loading:
-                        ProgressView("Bibliothek wird geladen …")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    case let .failed(error):
-                        failure(error)
-                    case let .ready(catalog):
-                        library(catalog, columns: columns)
+                    tabs.focusSection()
+                    if let kind = tab.primeKind {
+                        library(primeTiles(kind), columns: columns)
+                    } else {
+                        switch state {
+                        case .loading:
+                            ProgressView("Bibliothek wird geladen …")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        case let .failed(error):
+                            failure(error)
+                        case .ready:
+                            library(purchased, columns: columns)
+                        }
                     }
                 }
                 .padding(.horizontal, 34)
@@ -59,21 +85,32 @@ struct LibraryView: View {
             .navigationDestination(for: LibraryRoute.self) { route in
                 switch route {
                 case .playbackTests:
-                    PlaybackTestView()
-                        .libraryBackdrop()
-                        .toolbar(.hidden, for: .navigationBar)
+                    PlaybackTestView().libraryBackdrop().toolbar(.hidden, for: .navigationBar)
                 case let .title(id):
                     if case let .ready(catalog) = state, let title = catalog[id] {
                         LibraryTitleView(title: title, catalog: catalog)
+                    }
+                case let .prime(id, child):
+                    if let selectedPrime, selectedPrime.id == id,
+                       let title = child.flatMap({ selectedPrime.catalog[$0] }) ?? (child == nil ? selectedPrime.title : nil) {
+                        LibraryTitleView(title: title, catalog: selectedPrime.catalog,
+                                         prime: primeDetails(selectedPrime, root: child == nil),
+                                         childRoute: { .prime(id, child: $0) })
                     }
                 }
             }
         }
         .onChange(of: path) { oldPath, newPath in
             guard oldPath.isEmpty, let first = newPath.first else { return }
-            switch first {
-            case let .title(id): returningFrom = .poster(id)
-            case .playbackTests: returningFrom = .playbackTests
+            returningFrom = first == .playbackTests ? .playbackTests : .poster(first)
+        }
+        .onChange(of: focus) {
+            guard let focus, case let .poster(id) = focus else { return }
+            lastPoster[tab] = id
+            if let kind = tab.primeKind, !favoriteTabs.contains(kind),
+               case let .prime(content, _) = id,
+               pager.feed(kind).items.suffix(6).contains(where: { $0.id == content }) {
+                pager.loadNext(kind)
             }
         }
         .task(id: retry) {
@@ -82,7 +119,7 @@ struct LibraryView: View {
             do {
                 let catalog = try await repository.load()
                 try Task.checkCancellation()
-                visibleTitles = catalog.browse(filter: filter, sort: sort)
+                updatePurchased(catalog)
                 state = .ready(catalog)
             } catch is CancellationError {
                 return
@@ -90,82 +127,139 @@ struct LibraryView: View {
                 state = .failed(error as? LibraryLoadError ?? .fileUnavailable)
             }
         }
+        .task { await loadBookmarks() }
+        .onChange(of: pager.pageRevision) {
+            guard let kind = tab.primeKind, !bookmarks.isEmpty else { return }
+            let updates = bookmarks.compactMap { pager.feed(kind)[$0.id].map(PrimeFavorite.init) }
+            Task {
+                do { bookmarks = try await favoritesStore.updateKnown(updates); bookmarkError = nil }
+                catch { bookmarkError = error as? PrimeFavoriteError ?? .writeFailed }
+            }
+        }
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 30) {
+        HStack(spacing: 30) {
             VStack(alignment: .leading, spacing: 5) {
                 Text("Bibliothek")
                     .font(.system(size: 58, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                if case let .ready(catalog) = state {
-                    Text(catalog.source.kind == .demonstration ? "Demobibliothek · Fiktive Titel" : "Lokaler Import")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(LibraryStyle.muted)
-                        .accessibilityIdentifier("library-source")
-                }
+                Text("Demobibliothek · Fiktive Titel")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(LibraryStyle.muted)
+                    .accessibilityIdentifier("library-source")
             }
             Spacer()
-            if case .loading = state {
-                EmptyView()
-            } else {
-                NavigationLink(value: LibraryRoute.playbackTests) {
-                    Label("Wiedergabetests", systemImage: "play.rectangle")
-                }
-                .buttonStyle(LibraryControlStyle(focused: focus == .playbackTests))
-                .focused($focus, equals: .playbackTests)
-                .accessibilityIdentifier("library-playback-tests")
+            NavigationLink(value: LibraryRoute.playbackTests) {
+                Label("Wiedergabetests", systemImage: "play.rectangle")
             }
+            .buttonStyle(LibraryControlStyle(focused: focus == .playbackTests))
+            .focused($focus, equals: .playbackTests)
+            .accessibilityIdentifier("library-playback-tests")
         }
         .focusSection()
     }
 
-    private func library(_ catalog: LibraryCatalog, columns: Int) -> some View {
-        let titles = visibleTitles
-        let initial = titles.first.map { Focus.poster($0.id) } ?? .filter(filter)
-        return VStack(alignment: .leading, spacing: 20) {
-            controls(catalog)
-                .focusSection()
-            if titles.isEmpty {
-                ContentUnavailableView(
-                    "Keine Titel", systemImage: "rectangle.stack",
-                    description: Text(catalog.titles.isEmpty ? "Die lokale Bibliothek ist leer." : "Für diesen Filter sind keine Titel hinterlegt.")
-                )
-            } else {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        LazyVGrid(
-                            columns: Array(repeating: GridItem(.flexible(), spacing: 26, alignment: .top), count: columns),
-                            alignment: .leading, spacing: 28
-                        ) {
-                            ForEach(titles) { title in
-                                NavigationLink(value: LibraryRoute.title(title.id)) {
-                                    posterTile(title, selected: focus == .poster(title.id))
-                                }
-                                .buttonStyle(LibraryPosterButtonStyle())
-                                .focusEffectDisabled()
-                                .focused($focus, equals: .poster(title.id))
-                                .accessibilityIdentifier("library-poster-\(title.id.rawValue)")
-                                .id(title.id)
-                            }
+    private var tabs: some View {
+        HStack(spacing: 14) {
+            ForEach(LibraryTab.allCases) { option in
+                Button(option.label) {
+                    tab = option
+                    if case let .ready(catalog) = state { updatePurchased(catalog) }
+                    pager.select(option.primeKind)
+                }
+                .buttonStyle(LibraryControlStyle(focused: focus == .tab(option), selected: tab == option))
+                .focused($focus, equals: .tab(option))
+                .accessibilityAddTraits(tab == option ? .isSelected : [])
+                .accessibilityIdentifier("library-tab-\(option.rawValue)")
+            }
+            Spacer()
+            if let kind = tab.primeKind {
+                Button {
+                    if !favoriteTabs.insert(kind).inserted { favoriteTabs.remove(kind) }
+                } label: {
+                    Label("Nur Favoriten", systemImage: favoriteTabs.contains(kind) ? "bookmark.fill" : "bookmark")
+                }
+                .buttonStyle(LibraryControlStyle(focused: focus == .favorites, selected: favoriteTabs.contains(kind)))
+                .focused($focus, equals: .favorites)
+                .accessibilityAddTraits(favoriteTabs.contains(kind) ? .isSelected : [])
+                .accessibilityIdentifier("library-favorites-only")
+                let needsRetry = pager.feed(kind).phase.hasFailure
+                Button(needsRetry ? "Erneut laden" : "Aktualisieren") {
+                    if needsRetry { pager.retry(kind) } else { pager.refresh(kind) }
+                }
+                .buttonStyle(LibraryControlStyle(focused: focus == .refresh))
+                .focused($focus, equals: .refresh)
+                .accessibilityIdentifier(needsRetry ? "library-prime-retry" : "library-prime-refresh")
+            } else if case let .ready(catalog) = state {
+                sortMenu(catalog)
+            }
+        }
+    }
+
+    private func library(_ tiles: [Tile], columns: Int) -> some View {
+        let initial = tiles.first.map { Focus.poster($0.id) } ?? .tab(tab)
+        return VStack(alignment: .leading, spacing: 12) {
+            if let kind = tab.primeKind { primeStatus(kind).focusSection() }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    if tiles.isEmpty {
+                        if let kind = tab.primeKind, pager.feed(kind).phase == .loading, !favoriteTabs.contains(kind) {
+                            ProgressView("Prime-Katalog wird geladen …")
+                        } else {
+                            ContentUnavailableView(
+                                "Keine Titel", systemImage: "rectangle.stack",
+                                description: Text(tab.primeKind.map { favoriteTabs.contains($0) } == true
+                                                  ? "Hier erscheinen gemerkte Prime-Titel." : "Für diese Bibliothek sind keine Titel hinterlegt.")
+                            )
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 7)
                     }
-                    .scrollClipDisabled()
-                    .focusSection()
-                    .onChange(of: filter) {
-                        if let first = titles.first { scroll.scrollTo(first.id, anchor: .top) }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 26, alignment: .top), count: columns),
+                              alignment: .leading, spacing: 28) {
+                        ForEach(tiles) { tile in
+                            Button {
+                                selectedPrime = tile.primeItem
+                                path.append(tile.id)
+                            } label: {
+                                posterTile(tile, selected: focus == .poster(tile.id))
+                            }
+                            .buttonStyle(LibraryPosterButtonStyle())
+                            .focusEffectDisabled()
+                            .focused($focus, equals: .poster(tile.id))
+                            .accessibilityIdentifier("library-poster-\(tile.title.id.rawValue)")
+                            .id(tile.id)
+                        }
                     }
-                    .onChange(of: sort) {
-                        if let first = titles.first { scroll.scrollTo(first.id, anchor: .top) }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 7)
+                    if let kind = tab.primeKind, !favoriteTabs.contains(kind),
+                       pager.feed(kind).next != nil, pager.feed(kind).phase == .idle {
+                        Button("Weitere Titel laden") { pager.loadNext(kind) }
+                            .buttonStyle(LibraryControlStyle(focused: focus == .nextPage))
+                            .focused($focus, equals: .nextPage)
+                            .accessibilityIdentifier("library-prime-next")
+                            .padding(.vertical, 12)
                     }
+                }
+                .scrollClipDisabled()
+                .focusSection()
+                .task(id: tab) {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    if let target = lastPoster[tab], tiles.contains(where: { $0.id == target }) { scroll.scrollTo(target, anchor: .center) }
+                    else if let first = tiles.first { scroll.scrollTo(first.id, anchor: .top) }
+                }
+                .onChange(of: sort) {
+                    if let first = tiles.first { scroll.scrollTo(first.id, anchor: .top) }
+                }
+                .onChange(of: favoriteTabs) {
+                    if let first = tiles.first { scroll.scrollTo(first.id, anchor: .top) }
                 }
             }
         }
         .defaultFocus($focus, initial)
         .task {
-            guard !didPlaceInitialFocus, path.isEmpty else { return }
+            guard !didPlaceInitialFocus, tab == .movies, !tiles.isEmpty, path.isEmpty else { return }
             await Task.yield()
             guard !Task.isCancelled, path.isEmpty else { return }
             focus = initial
@@ -173,53 +267,118 @@ struct LibraryView: View {
         }
         .onChange(of: path.isEmpty) { _, isRoot in
             guard isRoot, let returningFrom else { return }
-            focus = returningFrom
+            if case let .poster(id) = returningFrom, !tiles.contains(where: { $0.id == id }) {
+                focus = tab.primeKind == nil ? .tab(tab) : .favorites
+            } else {
+                focus = returningFrom
+            }
+            selectedPrime = nil
             self.returningFrom = nil
         }
     }
 
-    private func controls(_ catalog: LibraryCatalog) -> some View {
-        HStack(spacing: 14) {
-            ForEach(LibraryFilter.allCases) { option in
-                Button(option.label) {
-                    filter = option
-                    visibleTitles = catalog.browse(filter: filter, sort: sort)
+    private func primeStatus(_ kind: PrimeMediaKind) -> some View {
+        let feed = pager.feed(kind)
+        return HStack(spacing: 20) {
+            switch feed.phase {
+            case .loading:
+                if feed.hasLoaded { ProgressView("Weitere Daten werden geladen …") }
+            case let .failed(error):
+                Text(error == .offline ? "Prime-Katalog offline." : "Prime-Katalog konnte nicht geladen werden.")
+                    .foregroundStyle(LibraryStyle.accent)
+                    .accessibilityIdentifier("library-prime-page-error")
+            case .idle:
+                if feed.isExhausted {
+                    Text(feed.isComplete ? "Alle Titel geladen" : "Ende der verfügbaren Ergebnisse")
+                        .foregroundStyle(LibraryStyle.muted)
+                        .accessibilityIdentifier("library-prime-end")
                 }
-                    .buttonStyle(LibraryControlStyle(focused: focus == .filter(option), selected: filter == option))
-                    .focused($focus, equals: .filter(option))
-                    .accessibilityAddTraits(filter == option ? .isSelected : [])
-                    .accessibilityIdentifier("library-filter-\(option.rawValue)")
             }
-            Spacer()
-            Menu {
-                ForEach(LibrarySort.allCases) { option in
-                    Button {
-                        sort = option
-                        visibleTitles = catalog.browse(filter: filter, sort: sort)
-                    } label: {
-                        if sort == option {
-                            Label(option.label, systemImage: "checkmark")
-                        } else {
-                            Text(option.label)
-                        }
-                    }
-                }
-            } label: {
-                Label(sort.label, systemImage: "arrow.up.arrow.down")
-                    .accessibilityLabel("Sortierung: \(sort.label)")
+            if let bookmarkError {
+                Text(bookmarkError.message).foregroundStyle(LibraryStyle.accent)
             }
-            .buttonStyle(LibraryControlStyle(focused: focus == .sort))
-            .focused($focus, equals: .sort)
-            .accessibilityIdentifier("library-sort")
+        }
+        .font(.system(size: 24))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func primeTiles(_ kind: PrimeMediaKind) -> [Tile] {
+        let feed = pager.feed(kind)
+        let query = pager.query(kind)
+        let saved = Dictionary(uniqueKeysWithValues: bookmarks.map { ($0.id, $0) })
+        let items = favoriteTabs.contains(kind)
+            ? bookmarks.filter { query.contains($0.id) }.compactMap { feed[$0.id] ?? $0.displayItem() }
+            : feed.items
+        return items.map { item in
+            Tile(title: item.title, id: .prime(item.id), primeItem: item,
+                 availability: feed.availability(of: item.id, in: query), bookmarked: saved[item.id] != nil)
         }
     }
 
-    private func posterTile(_ title: LibraryTitle, selected: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+    private func primeDetails(_ item: PrimeCatalogItem, root: Bool) -> PrimeDetailPresentation {
+        let feed = pager.feed(item.id.kind)
+        let availability = root ? feed.availability(of: item.id, in: pager.query(item.id.kind)) : .unknown
+        return PrimeDetailPresentation(
+            availability: availability,
+            isFavorite: root ? bookmarks.contains { $0.id == item.id } : nil,
+            favoriteError: bookmarkError?.message,
+            toggle: root ? { Task { await toggleBookmark(item) } } : nil
+        )
+    }
+
+    private func loadBookmarks() async {
+        do { bookmarks = try await favoritesStore.load(); bookmarkError = nil }
+        catch { bookmarkError = error as? PrimeFavoriteError ?? .writeFailed }
+    }
+
+    private func toggleBookmark(_ item: PrimeCatalogItem) async {
+        guard !changingBookmark else { return }
+        changingBookmark = true
+        defer { changingBookmark = false }
+        let enabled = !bookmarks.contains { $0.id == item.id }
+        do { bookmarks = try await favoritesStore.set(PrimeFavorite(item: item), enabled: enabled); bookmarkError = nil }
+        catch { bookmarkError = error as? PrimeFavoriteError ?? .writeFailed }
+    }
+
+    private func updatePurchased(_ catalog: LibraryCatalog) {
+        guard let filter = tab.purchasedFilter else { return }
+        purchased = catalog.browse(filter: filter, sort: sort, purchasedOnly: true).map { Tile(title: $0, id: .title($0.id)) }
+    }
+
+    private func sortMenu(_ catalog: LibraryCatalog) -> some View {
+        Menu {
+            ForEach(LibrarySort.allCases) { option in
+                Button {
+                    sort = option
+                    updatePurchased(catalog)
+                } label: {
+                    if sort == option { Label(option.label, systemImage: "checkmark") }
+                    else { Text(option.label) }
+                }
+            }
+        } label: {
+            Label(sort.label, systemImage: "arrow.up.arrow.down")
+                .accessibilityLabel("Sortierung: \(sort.label)")
+        }
+        .buttonStyle(LibraryControlStyle(focused: focus == .sort))
+        .focused($focus, equals: .sort)
+        .accessibilityIdentifier("library-sort")
+    }
+
+    private func posterTile(_ tile: Tile, selected: Bool) -> some View {
+        let title = tile.title
+        return VStack(alignment: .leading, spacing: 9) {
             LibraryPoster(title: title)
                 .overlay {
                     RoundedRectangle(cornerRadius: 12)
                         .strokeBorder(selected ? LibraryStyle.accent : .white.opacity(0.12), lineWidth: selected ? 4 : 1)
+                }
+                .overlay(alignment: .topTrailing) {
+                    if tile.bookmarked {
+                        Image(systemName: "bookmark.fill").foregroundStyle(.black)
+                            .padding(10).background(LibraryStyle.accent, in: Circle())
+                            .padding(12).accessibilityHidden(true)
+                    }
                 }
             Text(title.title)
                 .font(.system(size: 23, weight: .semibold))
@@ -229,6 +388,12 @@ struct LibraryView: View {
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(LibraryStyle.muted)
                 .lineLimit(1)
+            if let status = tile.availability, status != .included {
+                Text(status.label)
+                    .font(.system(size: 18))
+                    .foregroundStyle(LibraryStyle.muted)
+                    .lineLimit(2)
+            }
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,12 +413,12 @@ struct LibraryView: View {
     }
 }
 
-private extension LibraryFilter {
-    var label: String {
+private extension PrimeFavoriteError {
+    var message: String {
         switch self {
-        case .all: return "Alle Titel"
-        case .movies: return "Filme"
-        case .series: return "Serien"
+        case .unsupportedVersion, .malformed: return "Favoriten konnten nicht gelesen werden. Die gespeicherten Daten bleiben erhalten."
+        case .limitReached: return "Das lokale Favoritenlimit ist erreicht."
+        case .writeFailed: return "Die Änderung konnte nicht lokal gespeichert werden."
         }
     }
 }
