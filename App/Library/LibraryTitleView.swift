@@ -1,22 +1,42 @@
 import SwiftUI
 
+struct PrimeDetailPresentation {
+    let availability: PrimeAvailability
+    var isFavorite: Bool?
+    var favoriteError: String?
+    var toggle: (() -> Void)?
+}
+
 struct LibraryTitleView: View {
     let title: LibraryTitle
     let catalog: LibraryCatalog
+    var prime: PrimeDetailPresentation?
+    var childRoute: (LibraryID) -> LibraryRoute = { .title($0) }
     @Environment(\.dismiss) private var dismiss
     @FocusState private var backFocused: Bool
+    @FocusState private var favoriteFocused: Bool
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                Button {
-                    dismiss()
-                } label: {
-                    Label("Zurück", systemImage: "chevron.left")
+                HStack(spacing: 24) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label("Zurück", systemImage: "chevron.left")
+                    }
+                    .buttonStyle(LibraryControlStyle(focused: backFocused))
+                    .focused($backFocused)
+                    .accessibilityIdentifier("library-detail-back")
+                    if let prime, let isFavorite = prime.isFavorite, let toggle = prime.toggle {
+                        Button(action: toggle) {
+                            Label(isFavorite ? "Vormerkung entfernen" : "Merken", systemImage: isFavorite ? "bookmark.fill" : "bookmark")
+                        }
+                        .buttonStyle(LibraryControlStyle(focused: favoriteFocused))
+                        .focused($favoriteFocused)
+                        .accessibilityIdentifier("library-prime-favorite-action")
+                    }
                 }
-                .buttonStyle(LibraryControlStyle(focused: backFocused))
-                .focused($backFocused)
-                .accessibilityIdentifier("library-detail-back")
 
                 HStack(alignment: .top, spacing: 54) {
                     VStack(spacing: 10) {
@@ -66,7 +86,10 @@ struct LibraryTitleView: View {
             }
             VStack(alignment: .leading, spacing: 7) {
                 let purchases = catalog.purchases(for: title.id)
-                if purchases.isEmpty {
+                if let prime {
+                    Text(prime.availability.label)
+                        .accessibilityIdentifier("library-prime-availability")
+                } else if purchases.isEmpty {
                     Text("Kein Kauf für diesen Eintrag hinterlegt.")
                 } else {
                     let label = catalog.source.kind == .demonstration ? "Simulierter Kauf" : "Kaufhistorie aus lokalem Import"
@@ -76,7 +99,7 @@ struct LibraryTitleView: View {
                 }
                 Text(title.entitlement.label)
                     .accessibilityIdentifier("library-entitlement")
-                if catalog.playbackSelection(for: title.id) != nil {
+                if prime != nil || catalog.playbackSelection(for: title.id) != nil {
                     Label("Amazon-Wiedergabe nicht verfügbar", systemImage: "play.slash")
                         .accessibilityIdentifier("library-playback-unavailable")
                 }
@@ -84,6 +107,9 @@ struct LibraryTitleView: View {
             .font(.system(size: 24))
             .foregroundStyle(LibraryStyle.muted)
             .padding(.top, 8)
+            if let problem = prime?.favoriteError {
+                Text(problem).foregroundStyle(LibraryStyle.accent)
+            }
         }
         .frame(maxWidth: 1060, alignment: .leading)
     }
@@ -101,7 +127,7 @@ struct LibraryTitleView: View {
                         .foregroundStyle(LibraryStyle.muted)
                 }
                 ForEach(children) { child in
-                    NavigationLink(value: LibraryRoute.title(child.id)) {
+                    NavigationLink(value: childRoute(child.id)) {
                         installmentLabel(child)
                     }
                     .accessibilityIdentifier("library-item-\(child.id.rawValue)")
