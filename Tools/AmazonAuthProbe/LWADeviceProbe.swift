@@ -98,7 +98,8 @@ struct LWADeviceProbe {
     let report: @Sendable (LWADiagnostic) -> Void
     static let scope = "profile:user_id"
 
-    func run(clientID: String, present: (LWAConsentPrompt) throws -> Void) async throws {
+    @discardableResult
+    func run(clientID: String, present: (LWAConsentPrompt) throws -> Void) async throws -> LWAIdentityEvidence {
         guard !clientID.isEmpty, clientID.utf8.count <= 512,
               clientID.utf8.allSatisfy({ (33...126).contains($0) })
         else { throw LWAResult.missingClient }
@@ -143,7 +144,10 @@ struct LWADeviceProbe {
                   token.accessToken.utf8.count <= 2048,
                   token.accessToken.utf8.allSatisfy({ (33...126).contains($0) })
             else { throw response.malformed(report: report) }
-            if let scope = token.scope, scope != Self.scope {
+            let scope: LWAIdentityEvidence.Scope
+            do {
+                scope = try .assess(token.scope, expected: Self.scope)
+            } catch {
                 response.emit(.invalidScope, report: report)
                 throw LWAResult.invalidScope
             }
@@ -153,7 +157,10 @@ struct LWADeviceProbe {
             }
             response.emit(.tokenIssued, report: report)
             try await checkProfile(bearer: token.accessToken)
-            return
+            return LWAIdentityEvidence(
+                audience: .assess(tokenInfo: nil, expectedClientID: clientID),
+                scope: scope
+            )
         }
     }
 
