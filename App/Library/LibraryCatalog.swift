@@ -28,8 +28,8 @@ struct LibraryID: Codable, Hashable, Comparable, Sendable {
     }
 }
 
-struct LibrarySource: Decodable, Equatable, Sendable {
-    enum Kind: String, Decodable, Sendable {
+struct LibrarySource: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable {
         case demonstration, localImport
     }
 
@@ -37,8 +37,8 @@ struct LibrarySource: Decodable, Equatable, Sendable {
     let id: LibraryID
 }
 
-struct LibraryProviderID: Decodable, Hashable, Sendable {
-    enum Namespace: String, Decodable, Sendable {
+struct LibraryProviderID: Codable, Hashable, Sendable {
+    enum Namespace: String, Codable, Sendable {
         case synthetic, asin, gti
     }
 
@@ -48,7 +48,7 @@ struct LibraryProviderID: Decodable, Hashable, Sendable {
 }
 
 struct LibraryTitle: Decodable, Identifiable, Sendable {
-    enum Kind: String, Decodable, Hashable, Sendable {
+    enum Kind: String, Codable, Hashable, Sendable {
         case movie, series, season, episode
     }
 
@@ -264,7 +264,7 @@ struct LibraryCatalog: Sendable {
         }
     }
 
-    private static func isCalendarDate(_ value: String) -> Bool {
+    static func isCalendarDate(_ value: String) -> Bool {
         let digits = Array(value.utf8)
         guard digits.count == 10, digits[4] == 45, digits[7] == 45,
               digits.indices.allSatisfy({ $0 == 4 || $0 == 7 || (48...57).contains(digits[$0]) }) else { return false }

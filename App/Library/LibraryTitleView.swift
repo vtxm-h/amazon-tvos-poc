@@ -3,6 +3,7 @@ import SwiftUI
 struct LibraryTitleView: View {
     let title: LibraryTitle
     let catalog: LibraryCatalog
+    let importedPurchases: [ImportedPurchase]
     @Environment(\.dismiss) private var dismiss
     @FocusState private var backFocused: Bool
 
@@ -66,13 +67,20 @@ struct LibraryTitleView: View {
             }
             VStack(alignment: .leading, spacing: 7) {
                 let purchases = catalog.purchases(for: title.id)
-                if purchases.isEmpty {
+                if purchases.isEmpty && importedPurchases.isEmpty {
                     Text("Kein Kauf für diesen Eintrag hinterlegt.")
                 } else {
                     let label = catalog.source.kind == .demonstration ? "Simulierter Kauf" : "Kaufhistorie aus lokalem Import"
                     ForEach(purchases, id: \.id) { purchase in
                         Text("\(label) · \(purchase.date ?? "Datum unbekannt")")
                     }
+                }
+                ForEach(importedPurchases) { purchase in
+                    let record = purchase.original.record
+                    let label = purchase.source.kind == .demonstration ? "Importierter Demobeleg" : "Importierter Beleg"
+                    let conflict = purchase.revisions.isEmpty ? "" : " · Quellkonflikt"
+                    Text("\(label) · \(record.acquisition.label) · \(record.status?.label ?? "Status nicht angegeben") · \(record.acquisitionDate ?? "Datum unbekannt")\(conflict)")
+                        .accessibilityIdentifier("library-imported-purchase")
                 }
                 Text(title.entitlement.label)
                     .accessibilityIdentifier("library-entitlement")

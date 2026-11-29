@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "source": {
+    "kind": "demonstration",
+    "id": "demo-kaufhistorie"
+  },
+  "batchID": "demo-paket-01",
+  "records": [
+    {
+      "id": "kueste",
+      "title": "Am Rand der Gezeiten",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "year": 2022,
+      "marketplace": "DE-demo",
+      "acquisitionDate": "2023-05-23",
+      "status": "completed",
+      "referenceID": "demo-beleg-a",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-01",
+          "marketplace": "DE-demo"
+        }
+      ]
+    },
+    {
+      "id": "archiv",
+      "title": "Archiv aus Glas",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "year": 2019,
+      "marketplace": "DE-demo",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-02",
+          "marketplace": "DE-demo"
+        }
+      ]
+    },
+    {
+      "id": "dach",
+      "title": "Das Dach der Stadt",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "year": 2016
+    },
+    {
+      "id": "leuchtturm",
+      "title": "Der Leuchtturm aus Papier",
+      "acquisition": "purchase"
+    },
+    {
+      "id": "staffel",
+      "title": "Inselprotokolle",
+      "acquisition": "purchase",
+      "kind": "season",
+      "seasonNumber": 1,
+      "acquisitionDate": "2024-08-10"
+    },
+    {
+      "id": "episode",
+      "title": "Das Wetterfenster",
+      "acquisition": "purchase",
+      "kind": "episode",
+      "seriesTitle": "Inselprotokolle",
+      "seasonNumber": 1,
+      "episodeNumber": 1
+    },
+    {
+      "id": "kueste",
+      "title": "Am Rand der Gezeiten",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "year": 2022,
+      "marketplace": "DE-demo",
+      "acquisitionDate": "2023-05-23",
+      "status": "completed",
+      "referenceID": "demo-beleg-a",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-01",
+          "marketplace": "DE-demo"
+        }
+      ]
+    },
+    {
+      "id": "zweiter-kauf",
+      "title": "Archiv aus Glas",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "edition": "Studiofassung",
+      "acquisitionDate": "2025-08-19"
+    },
+    {
+      "id": "abweichung",
+      "title": "Fenster zum Winter",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "status": "completed"
+    },
+    {
+      "id": "abweichung",
+      "title": "Fenster zum Winter",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "status": "refunded"
+    },
+    {
+      "id": "anderer-markt",
+      "title": "Am Rand der Gezeiten",
+      "acquisition": "purchase",
+      "kind": "movie",
+      "marketplace": "AT-demo",
+      "providerIDs": [
+        {
+          "namespace": "synthetic",
+          "value": "film-01",
+          "marketplace": "AT-demo"
+        }
+      ]
+    },
+    {
+      "id": "datum-ungueltig",
+      "title": "Ein fiktiver Testeintrag",
+      "acquisition": "purchase",
+      "acquisitionDate": "2025-02-29"
+    }
+  ]
+}

@@ -22,6 +22,12 @@
 		0000000000000000000000D4 /* LibraryTitleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000070 /* LibraryTitleView.swift */; };
 		0000000000000000000000D5 /* DemoLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000071 /* DemoLibrary.json */; };
 		0000000000000000000000D6 /* LibraryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000072 /* LibraryUITests.swift */; };
+		0000000000000000000000D7 /* PurchaseImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000073 /* PurchaseImport.swift */; };
+		0000000000000000000000D8 /* PurchaseImportStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000074 /* PurchaseImportStore.swift */; };
+		0000000000000000000000D9 /* PurchaseImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* PurchaseImportView.swift */; };
+		0000000000000000000000DA /* DemoPurchaseImport.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000076 /* DemoPurchaseImport.json */; };
+		0000000000000000000000DB /* PurchaseImportUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* PurchaseImportUITests.swift */; };
+		0000000000000000000000DC /* PurchaseSnapshotCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000078 /* PurchaseSnapshotCache.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -52,6 +58,12 @@
 		000000000000000000000070 /* LibraryTitleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryTitleView.swift; path = App/Library/LibraryTitleView.swift; sourceTree = "<group>"; };
 		000000000000000000000071 /* DemoLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoLibrary.json; path = App/Library/Resources/DemoLibrary.json; sourceTree = "<group>"; };
 		000000000000000000000072 /* LibraryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryUITests.swift; path = Tests/LibraryUITests.swift; sourceTree = "<group>"; };
+		000000000000000000000073 /* PurchaseImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PurchaseImport.swift; path = App/Library/Import/PurchaseImport.swift; sourceTree = "<group>"; };
+		000000000000000000000074 /* PurchaseImportStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PurchaseImportStore.swift; path = App/Library/Import/PurchaseImportStore.swift; sourceTree = "<group>"; };
+		000000000000000000000075 /* PurchaseImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PurchaseImportView.swift; path = App/Library/Import/PurchaseImportView.swift; sourceTree = "<group>"; };
+		000000000000000000000076 /* DemoPurchaseImport.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoPurchaseImport.json; path = App/Library/Resources/DemoPurchaseImport.json; sourceTree = "<group>"; };
+		000000000000000000000077 /* PurchaseImportUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PurchaseImportUITests.swift; path = Tests/PurchaseImportUITests.swift; sourceTree = "<group>"; };
+		000000000000000000000078 /* PurchaseSnapshotCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PurchaseSnapshotCache.swift; path = App/Library/Import/PurchaseSnapshotCache.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -83,6 +95,12 @@
 				000000000000000000000070 /* LibraryTitleView.swift */,
 				000000000000000000000071 /* DemoLibrary.json */,
 				000000000000000000000072 /* LibraryUITests.swift */,
+				000000000000000000000073 /* PurchaseImport.swift */,
+				000000000000000000000074 /* PurchaseImportStore.swift */,
+				000000000000000000000075 /* PurchaseImportView.swift */,
+				000000000000000000000076 /* DemoPurchaseImport.json */,
+				000000000000000000000077 /* PurchaseImportUITests.swift */,
+				000000000000000000000078 /* PurchaseSnapshotCache.swift */,
 				000000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -172,6 +190,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0000000000000000000000D5 /* DemoLibrary.json in Resources */,
+				0000000000000000000000DA /* DemoPurchaseImport.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -190,6 +209,10 @@
 				0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */,
 				0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */,
 				0000000000000000000000D4 /* LibraryTitleView.swift in Sources */,
+				0000000000000000000000D9 /* PurchaseImportView.swift in Sources */,
+				0000000000000000000000D8 /* PurchaseImportStore.swift in Sources */,
+				0000000000000000000000DC /* PurchaseSnapshotCache.swift in Sources */,
+				0000000000000000000000D7 /* PurchaseImport.swift in Sources */,
 				0000000000000000000000D3 /* LibraryPoster.swift in Sources */,
 				0000000000000000000000D2 /* LibraryView.swift in Sources */,
 				0000000000000000000000D1 /* LibraryRepository.swift in Sources */,
@@ -203,6 +226,7 @@
 			files = (
 				0000000000000000000000CE /* PlaybackUITests.swift in Sources */,
 				0000000000000000000000D6 /* LibraryUITests.swift in Sources */,
+				0000000000000000000000DB /* PurchaseImportUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

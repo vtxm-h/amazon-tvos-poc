@@ -3,11 +3,15 @@ import SwiftUI
 enum LibraryRoute: Hashable {
     case title(LibraryID)
     case playbackTests
+    case purchaseImport
 }
 
 @MainActor
 struct LibraryView: View {
     let repository: any LibraryRepository
+    @State private var purchaseStore = PurchaseImportStore(scope: .demonstration)
+    @State private var purchaseSnapshot = PurchaseImportSnapshot()
+    @State private var purchaseStorageNeedsAttention = false
 
     private enum LoadState {
         case loading
@@ -21,6 +25,7 @@ struct LibraryView: View {
         case sort
         case playbackTests
         case retry
+        case purchaseImport
     }
 
     @State private var state = LoadState.loading
@@ -62,9 +67,17 @@ struct LibraryView: View {
                     PlaybackTestView()
                         .libraryBackdrop()
                         .toolbar(.hidden, for: .navigationBar)
+                case .purchaseImport:
+                    if case let .ready(catalog) = state {
+                        PurchaseImportView(catalog: catalog, store: purchaseStore) {
+                            purchaseSnapshot = $0
+                            purchaseStorageNeedsAttention = false
+                        }
+                    }
                 case let .title(id):
                     if case let .ready(catalog) = state, let title = catalog[id] {
-                        LibraryTitleView(title: title, catalog: catalog)
+                        LibraryTitleView(title: title, catalog: catalog,
+                                         importedPurchases: purchaseSnapshot.purchases(for: id, in: catalog.source))
                     }
                 }
             }
@@ -74,6 +87,15 @@ struct LibraryView: View {
             switch first {
             case let .title(id): returningFrom = .poster(id)
             case .playbackTests: returningFrom = .playbackTests
+            case .purchaseImport: returningFrom = .purchaseImport
+            }
+        }
+        .task {
+            do {
+                let imported = try await purchaseStore.load()
+                if !Task.isCancelled { purchaseSnapshot = imported.snapshot }
+            } catch {
+                if !Task.isCancelled { purchaseStorageNeedsAttention = true }
             }
         }
         .task(id: retry) {
@@ -115,6 +137,14 @@ struct LibraryView: View {
                 .buttonStyle(LibraryControlStyle(focused: focus == .playbackTests))
                 .focused($focus, equals: .playbackTests)
                 .accessibilityIdentifier("library-playback-tests")
+                if case .ready = state {
+                    NavigationLink(value: LibraryRoute.purchaseImport) {
+                        Label(purchaseStorageNeedsAttention ? "Kaufimport prüfen" : "Kaufimport", systemImage: "tray.and.arrow.down")
+                    }
+                    .buttonStyle(LibraryControlStyle(focused: focus == .purchaseImport))
+                    .focused($focus, equals: .purchaseImport)
+                    .accessibilityIdentifier("library-purchase-import")
+                }
             }
         }
         .focusSection()
