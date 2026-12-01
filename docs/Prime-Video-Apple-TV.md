@@ -1,12 +1,12 @@
 # Prime Video auf Apple TV · Projektdokumentation
 
-Stand 1. Dezember 2026. Projekt `amazon-tvos-poc`. Dokumentiert sind Quellcodeanalysen, verworfene Ansätze, gebaute Prototypen und die Ergebnisse am physischen Apple TV.
+Stand 02.12.2026. Projekt `amazon-tvos-poc`. Dokumentiert sind Quellcodeanalysen, verworfene Ansätze, gebaute Prototypen und die Ergebnisse am physischen Apple TV.
 
 **Ein deutscher Amazon-Kauffilm lief bereits im eigenen tvOS-Player mit bewegtem Bild und Ton.** In derselben bestehenden Safari-Sitzung ließen sich zwei Amazon-Filme nacheinander im offiziellen Webplayer starten. Eine separate Kontrolle auf dem Apple TV prüfte zwei echte FairPlay-Lizenzen für öffentliche Teststreams über dieselbe Kopplung. Der fehlende Schritt für die gesamte Kaufbibliothek ist eine dauerhaft nutzbare Quelle, die der eigenen tvOS-App zu jedem ausgewählten Amazon-Film einen aktuellen Wiedergabekontext und den passenden Lizenzzugriff liefert.
 
 **Die native Geräteanmeldung und die Anzeige der echten Kaufbibliothek sind inzwischen am Apple TV bestätigt.** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200; anschließend waren die Cover sichtbar. Der neue Geräteclient hat noch keinen Amazon-Film gestartet. [Nativer Gerätelauf](evidence/2026-12-01-native-device-library-live.md)
 
-**Aktuelle Nachbesserung: erreichbare Detailaktionen und direkt sichtbare Ersatzbeschreibungen.** Der Nutzer hat Dunkelblau und fünf Kacheln pro Reihe am Apple TV bestätigt. Englisch bleibt für Beschreibungen bevorzugt; ein vorhandener deutscher Originaltext erscheint sofort. Nach gemeldetem Fokusstillstand stehen die Film-/Trailer-Prüftasten nun in einer eigenen Zeile unter Zurück. Sie starten weiterhin noch kein Video. Filmstart, automatische Ausblendung und Basis-Prime-Katalog bleiben offen. [Korrektur und Bedienungstest](evidence/2026-12-01-detail-focus-and-synopsis.md)
+**Aktueller Schritt: direkter HLS/FAIRPLAY-Anfrageversuch mit der bestehenden Gerätesitzung.** Der Nutzer bestätigte inzwischen beide erreichbaren Ressourcenprüfungen am Apple TV. Diese vorherige Version forderte DASH/CENC an. Die neuen Aktionen **Apple-Wiedergabe prüfen** und **Apple-Trailer prüfen** messen den offenen Formatübergang; sie starten noch kein Video und lösen keinen Lizenzabruf aus. Die alte funktionierende Playerreferenz ist jetzt mit Prüfsummen gesichert. [HLS-Versuch](evidence/2026-12-02-native-hls-request.md) · [Archivierte Referenz](research/2026-12-02-native-fairplay-reference/README.md)
 
 ## 1. Ziel und Messkriterien
 
@@ -231,3 +231,15 @@ Der Codecommit `e2d6dbbbad3389e3015f653d20ef1c7b97a81b5c` verschiebt die Prüfta
 Zwei neue lokale UI-Testfälle prüfen den vollständigen Fernbedienungsweg zu beiden Aktionen bei langer deutscher Beschreibung sowie die englische Beschreibung bei unverändert deutschem Filmtitel. Sie verwenden ausschließlich Debug-Testdaten und keine Amazon-Sitzung. [Umfang und Ergebnisse](evidence/2026-12-01-detail-focus-and-synopsis.md)
 
 Der [macOS-/tvOS-Lauf für diesen Codecommit](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46756235460) bestand mit 106 Swift-Prüfungen, beiden tvOS-Builds und allen vier ausgewählten UI-Tests unter Xcode 26.6. Die korrigierte Detailbedienung wurde im Simulator geprüft; ein erneuter physischer Apple-TV-Lauf steht aus.
+
+## 18. Wiedergefundene FairPlay-Referenz und direkter HLS-Versuch
+
+Nach der Detailkorrektur bestätigte der Nutzer auf dem physischen Apple TV die Ressourcenmeldungen sowohl für Film als auch Trailer. Der damalige Request verlangte DASH/CENC; der Nutzerbericht belegt keinen neuen HLS-Kontext oder Filmstart.
+
+Die anschließend hochgeladene alte Playerreferenz wurde untersucht und mit SHA-256-Prüfsummen [archiviert](research/2026-12-02-native-fairplay-reference/README.md). Der erfolgreiche native Code verwendet die vollständige `skd://…`-Kennung als UTF-8. Sein Lizenzbody enthält `playbackEnvelope`, `sessionHandoffToken` und den Base64-kodierten eigenen SPC als `licenseChallenge`; die CKC kommt aus `fairPlayLicense.license`. Der Ressourcenrequest und die vollständige Lizenz-URL wurden dynamisch aus Safari übernommen. Die Dateien enthalten keinen eigenständigen Apple-PRS-Requestbuilder. Die damaligen 145- und 105-Sekunden-Fristen sind lokale Testlimits.
+
+Codecommit `36d40ac2be55ef2385c6db52268f4975b40a3530` ergänzt einen ausdrücklichen HLS/FAIRPLAY-Versuch am bestehenden `GetPlaybackResources`-Endpunkt. **Apple-Wiedergabe prüfen** und **Apple-Trailer prüfen** verwenden dieselbe registrierte Gerätesitzung und ändern gegenüber der DASH-Referenz nur die beiden Format-/DRM-Overridewerte. Die Diagnose kennzeichnet `requested_profile=apple_hls_experiment` und nennt unabhängig davon das tatsächlich erkannte Antwortformat. Eine DASH-Antwort wird nicht als HLS-Erfolg ausgegeben. Die Annahme dieses Versuchs durch Amazon ist noch nicht gemessen.
+
+Dieser Stand enthält keinen neuen Filmstart und keinen Lizenzrequest. Der Anschluss des Players bleibt abhängig vom konkreten HLS-/FairPlay-Kontext und dessen Lizenzzugriff mit der aktuellen Sitzung. [Requestumfang, Offline-Prüfungen und Anleitung zum Gerätelauf](evidence/2026-12-02-native-hls-request.md)
+
+Der [CI-Lauf zu `36d40ac`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46769609165) bestand mit 107 Swift-Prüfungen, Simulatorbuild, unsigniertem Apple-TV-Gerätebuild und allen vier ausgewählten Simulator-UI-Tests ohne Fehler. Die neue Formatanzeige wurde mit lokalen Testdaten geprüft. Die echte Amazon-Antwort auf den HLS-Versuch steht aus.

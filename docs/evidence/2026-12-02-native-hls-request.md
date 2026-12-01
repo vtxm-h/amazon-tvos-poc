@@ -39,7 +39,9 @@ Für die vollständige Verbindung bleiben ein passender HLS-/FairPlay-Kontext so
 
 Gezielte Offline-Prüfungen vergleichen die Referenz- und Versuchsrequests, prüfen die unveränderte Geräte-/Titelbindung und verlangen, dass eine HTTP-200-DASH-Antwort weiterhin als DASH angezeigt wird. Eine HTTP-400-Antwort darf keinen automatischen Profilwechsel auslösen. Die bestehende Clientprüfung deckt Token-Erneuerung und Abmeldung auch für den HLS-Versuch ab. Der Simulatorfall kontrolliert die erreichbaren Prüftasten und die neue Formatanzeige.
 
-Build- und CI-Ergebnis werden nach dem Lauf ergänzt. Ein authentifizierter Amazon-Aufruf für diesen neuen Versuch wurde hier nicht ausgeführt; die aktuelle Sitzung liegt auf dem Apple TV des Nutzers.
+Für Codecommit `36d40ac2be55ef2385c6db52268f4975b40a3530` bestand der [GitHub-CI-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46769609165): 107 Swift-Prüfungen, tvOS-Simulatorbuild, unsignierter Apple-TV-Gerätebuild und alle vier ausgewählten Simulator-UI-Tests mit null Fehlern. Die UI-Tests prüften Anmeldeansicht, Rückkehr zur Bibliothek, erreichbare Ressourcenaktionen mit sichtbarer Formatanzeige und die Beschreibungsauswahl. Sie verwendeten lokale Debug-Fixtures.
+
+Ein authentifizierter Amazon-Aufruf für diesen neuen Versuch wurde hier nicht ausgeführt; die aktuelle Sitzung liegt auf dem Apple TV des Nutzers. Der CI-Erfolg belegt weder die Annahme der experimentellen Formatwerte durch Amazon noch eine neue FairPlay-Lizenz oder Wiedergabe.
 
 ## Gerätelauf
 

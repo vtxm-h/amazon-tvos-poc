@@ -1,8 +1,10 @@
 # Native Prime-Geräteanmeldung und Kaufbibliothek
 
-Stand: 1. Dezember 2026. Branch: `feature/native-device-library`.
+Stand: 02.12.2026. Branch: `feature/native-device-library`.
 
 **Aktuelle Oberfläche:** maximal fünf Kacheln pro Reihe und dunkelblaue Grundfarben, beides vom Nutzer am Apple TV bestätigt. Englische Beschreibungen werden bevorzugt; ein vorhandener Originaltext erscheint sofort als Ersatz. Die Film-/Trailer-Prüftasten stehen nun direkt unter Zurück, damit sie auch bei langen Beschreibungen mit der Fernbedienung erreichbar bleiben. Ein Film- oder Trailerstart ist damit noch nicht implementiert. [Korrektur und Bedienungstest](evidence/2026-12-01-detail-focus-and-synopsis.md)
+
+**Aktueller Ressourcenversuch:** **Apple-Wiedergabe prüfen** und **Apple-Trailer prüfen** fordern jetzt versuchsweise HLS/FAIRPLAY mit derselben registrierten Gerätesitzung an. Der Nutzer hatte zuvor beide Ressourcenprüfungen erfolgreich betätigt; diese alte Version forderte DASH/CENC an. Ein neuer Filmstart oder Lizenzabruf ist weiterhin nicht implementiert. [Umfang des HLS-Versuchs](evidence/2026-12-02-native-hls-request.md) · [Wiedergefundene Playerreferenz](research/2026-12-02-native-fairplay-reference/README.md)
 
 **Aktuelle Nachbesserung: Covercache v2 und zusätzliche Titeldetails.** Zwei öffentlich abrufbare Bilder aus dem Nutzerprotokoll sind beide Hochkantbilder im Verhältnis 3:4 und jeweils rund 5 MB groß. Die aktuelle Umsetzung verwendet passende kleinere Bildvarianten, zeigt das vollständige Bild ohne Beschnitt und lädt zusätzliche Metadaten erst beim Öffnen eines Titels. Für Codecommit `5786c3b` bestanden [98 Swift-Prüfungen, beide tvOS-Builds und zwei Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176). Der Test dieser Nachbesserung auf dem physischen Apple TV steht aus. [Messwerte und Umfang](evidence/2026-12-01-artwork-and-details.md)
 
@@ -22,7 +24,7 @@ Beim App-Start wird eine vorhandene Registrierung geladen und bei Bedarf erneuer
 | [PrimeDeviceClient.swift](../App/AmazonService/PrimeDeviceClient.swift) | Kontozustand, Sitzungserneuerung, Abbruch, autorisierte Bibliotheksanfragen |
 | [PrimeDeviceLibrary.swift](../App/AmazonService/PrimeDeviceLibrary.swift) | Initial- und Folgeseiten, Deduplizierung, Normalisierung |
 | [PrimeDeviceDetails.swift](../App/AmazonService/PrimeDeviceDetails.swift) | Titelbezogener Detailabruf mit Jahr, Laufzeit, Genre, Regie, Alter und gegebenenfalls IMDb-Wertung |
-| [PrimeDevicePlayback.swift](../App/AmazonService/PrimeDevicePlayback.swift) | Konkreter Ressourcenrequest nach ScriptGod für Feature oder Trailer und bereinigte Ergebnisdiagnose |
+| [PrimeDevicePlayback.swift](../App/AmazonService/PrimeDevicePlayback.swift) | ScriptGod-Ressourcenrequest, ausdrücklicher HLS/FAIRPLAY-Versuch für Feature oder Trailer und bereinigte Ergebnisdiagnose |
 | [AmazonAccountView.swift](../App/AmazonService/AmazonAccountView.swift) | Native Anmeldedaten- und Code-Eingabe |
 
 Der bisherige LWA-Client bleibt als getrennte Implementierung mit seinen bestehenden Tests erhalten. Der neue App-Einstieg verwendet `PrimeDeviceClient` direkt.
@@ -59,11 +61,15 @@ Der Nutzer änderte die Sprachpräferenz nach dem Lesen der deutschen Texte ausd
 
 ## Film und Trailer prüfen
 
-Der bestehende echte Play-Button in `LibraryTitleView` setzt eine angeschlossene Wiedergabesitzung voraus. Für die aktuelle Gerätebibliothek bietet die Detailansicht nun **Wiedergabe prüfen** an. **Trailer prüfen** erscheint bei Filmen und Staffeln, wenn Amazon `isTrailerAvailable: true` liefert. Fehlend, `false` und ein ungültiger Feldtyp bleiben unterscheidbar.
+Der bestehende echte Play-Button in `LibraryTitleView` setzt eine angeschlossene Wiedergabesitzung voraus. Für die aktuelle Gerätebibliothek bietet die Detailansicht **Apple-Wiedergabe prüfen** an. **Apple-Trailer prüfen** erscheint bei Filmen und Staffeln, wenn Amazon `isTrailerAvailable: true` liefert. Fehlend, `false` und ein ungültiger Feldtyp bleiben unterscheidbar.
 
-Beide Aktionen rufen `POST /cdp/catalog/GetPlaybackResources` mit der vorhandenen Sitzung, der ausgewählten Titel-ID und dem jeweiligen `videoMaterialType` auf. Ein HTTP 401 kann einmal eine Token-Erneuerung auslösen. Abmeldung oder Titelwechsel verwerfen verspätete Ergebnisse. Ein Ressourcenrequest löst keinen Medien- oder Lizenzabruf aus. Die Diagnosezeile `prime_playback` zeigt Material, HTTP-Status, Ergebnis und erkennbares Manifestformat; private Medienadressen oder Tokenwerte werden nicht ausgegeben.
+Beide Aktionen rufen `POST /cdp/catalog/GetPlaybackResources` mit der vorhandenen Sitzung, der ausgewählten Titel-ID und dem jeweiligen `videoMaterialType` auf. Seit Codecommit `36d40ac2be55ef2385c6db52268f4975b40a3530` verwenden sie `requestedProfile: .appleHLSExperiment`: Gegenüber dem DASH/CENC-Referenzrequest werden ausschließlich `deviceStreamingTechnologyOverride=HLS` und `deviceDrmOverride=FAIRPLAY` verändert. Die Annahme dieser Kombination durch Amazon ist noch nicht gemessen. Registrierter Gerätetyp, Gerätekennung und die übrigen Requestfelder bleiben erhalten. Die DASH-Referenz ist im Code weiterhin gezielt aufrufbar.
 
-Der nachgebaute ScriptGod-Request fordert DASH/CENC an. Ein erfolgreicher Ressourcenabruf bestätigt deshalb keinen abspielbaren FairPlay-Kontext. Die Verbindung zum Apple-Wiedergabepfad und der Basis-Prime-Katalog sind weiterhin offen. [Quellen und genaue Abgrenzung](evidence/2026-12-01-blue-english-playback-probes.md#film--und-trailerressourcen)
+Eine Betätigung erzeugt einen einzelnen Ressourcenversuch. Ein HTTP 401 kann einmal eine Token-Erneuerung mit Wiederholung desselben Requests auslösen. Abmeldung oder Titelwechsel verwerfen verspätete Ergebnisse. Die Anzeige nennt das tatsächlich erkannte Antwortformat; zurückgegebenes DASH wird auch nach einer HLS-Anforderung als DASH angezeigt. Die Diagnosezeile `prime_playback` enthält `requested_profile=apple_hls_experiment`, Material, HTTP-Status, Ergebnis, Manifestformat und die Anwesenheit bekannter FairPlay-/Handoff-Felder. Private Medienadressen, Kennungen und Tokenwerte werden nicht ausgegeben.
+
+Der Nutzer hat die Ressourcenmeldungen beider vorherigen Prüftasten am Apple TV bestätigt. Dieser Lauf gehörte zur DASH/CENC-Anfrage und belegt keinen HLS-/FairPlay-Kontext. Der neue Versuch löst ebenfalls keinen Medien- oder Lizenzabruf aus; der Player ist noch nicht mit dem Geräteclient verbunden. [Bisheriger Ressourcenpfad](evidence/2026-12-01-blue-english-playback-probes.md#film--und-trailerressourcen) · [Aktueller Versuch und Gerätetest](evidence/2026-12-02-native-hls-request.md)
+
+Die [wiedergefundene native Playerreferenz](research/2026-12-02-native-fairplay-reference/README.md) belegt die vollständige SKD-Kennung als UTF-8 sowie den damaligen FairPlay-Lizenzbody und das CKC-Antwortfeld. Den Ressourcenrequest und die vollständige Lizenz-URL übernahm sie dynamisch aus Safari. Ein eigenständiger Apple-PRS-Requestbuilder wurde dadurch nicht wiedergefunden.
 
 ## In Amazon ausgeblendete Käufe
 
@@ -72,6 +78,8 @@ Die Kaufbibliothek zeigt bislang auch Titel, die der Nutzer bereits in Amazons O
 Die automatische Übernahme des Amazon-Zustands ist noch offen. Der Diagnosebefehl `library-visibility --match-title "Die Farbe Lila"` liest mit der bestehenden Python-Sitzung die Bibliotheksfilter und die passenden Titelmodelle. Er verwendet die bereits geprüfte Pagination und speichert einen gesonderten bereinigten Bericht. Die Referenzclients belegen noch kein hierfür verwendbares Statusfeld; `removeAction` allein sagt nicht, ob ein Titel bereits ausgeblendet ist. Der Befehl führt keine Ausblend- oder Löschaktion aus. [Befehl und Bericht](../Tools/PrimeDeviceLogin/README.md) · [Bisheriger Quellenbefund](evidence/2026-12-01-artwork-and-details.md#bereits-bei-amazon-ausgeblendete-käufe)
 
 ## Nachweise und Grenzen
+
+Für den aktuellen HLS-Anfrageversuch `36d40ac2be55ef2385c6db52268f4975b40a3530` bestanden [107 Swift-Prüfungen, beide tvOS-Builds und vier Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46769609165). Der UI-Lauf prüfte auch die beiden erreichbaren Ressourcenaktionen und die neue Formatanzeige mit lokalen Testdaten. Ein authentifizierter HLS-Abruf und ein neuer Filmstart auf dem physischen Apple TV sind damit nicht belegt.
 
 Der [erste native Gerätelauf vom 1. Dezember 2026](evidence/2026-12-01-native-device-library-live.md) bestätigt Registrierung, Startup und 23 Bibliotheksantworten mit HTTP 200: einmal `library_initial` und 22-mal `library_next`. Anschließend bestätigte der Nutzer die sichtbaren Cover der echten Bibliothek auf dem Apple TV. Aus dem Clientablauf folgt, dass die DE-Zuordnung und das Speichern der Sitzung im Schlüsselbund erfolgreich abgeschlossen wurden. Im [späteren Nutzerprotokoll](evidence/2026-12-01-artwork-and-details.md#neues-nutzerprotokoll) folgen Startup und Bibliotheksabruf ohne sichtbaren Login oder neue Registrierung. Das ist ein Indiz für die Wiederverwendung der gespeicherten Sitzung, aber kein separat protokollierter Prozessneustart oder Build-Fingerprint. Eine native Token-Erneuerung ist in diesem Protokoll nicht enthalten.
 
@@ -147,6 +155,8 @@ open "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-devic
 Der frühere Checkout im Downloads-Verzeichnis war später als `prunable` gemeldet; die Ursache seines Dateiverlusts ist unbekannt. Die aktuelle Anleitung verwendet den vorhandenen stabilen Pfad.
 
 In Xcode das Scheme **FairPlayPOC**, das gekoppelte Apple TV und das bereits eingerichtete Signierungsteam auswählen. Apple TV aufwecken und **Run** beziehungsweise **Cmd-R** ausführen. In der App bei Bedarf **Amazon-Konto** öffnen, anmelden und den Bestätigungscode eingeben. Danach zur Bibliothek zurückkehren. Die eigene Bibliothek erscheint unter **Filme** und **Serien**. Die Anzahl kann sich gegenüber dem früheren Lauf ändern, wenn sich der Kontobestand geändert hat.
+
+Für den aktuellen Ressourcenversuch einen bekannten Kauffilm öffnen, **Apple-Wiedergabe prüfen** und anschließend gegebenenfalls **Apple-Trailer prüfen** wählen. Die jeweiligen Ergebniszeilen oder `prime_playback`-Zeilen liefern den angeforderten Versuch und das tatsächlich zurückgegebene Format. Dieser Lauf ist noch kein Wiedergabetest.
 
 Lokale Offline-Prüfung mit Xcode:
 
