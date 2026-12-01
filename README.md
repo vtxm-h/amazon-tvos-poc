@@ -2,6 +2,10 @@
 
 SwiftUI-App mit einem echten tvOS-Target ab tvOS 17. Die beiden Wiedergabetasten starten je einen öffentlichen Axinom-HLS-Testvektor. Der zweite Vektor verwendet FairPlay Streaming. Auf Apple TV laufen beide in `AVPlayerViewController`.
 
+## Prime Video · Projektstand am 1. Dezember 2026
+
+Die [Projektdokumentation zu Prime Video auf Apple TV](docs/Prime-Video-Apple-TV.md) bündelt Quellen, Versuchsaufbauten und Geräteergebnisse. Im separaten nativen Testbuild lief ein Amazon.de-Kauffilm mit Bild und Ton am Apple TV. Die wiederverwendbare Kontext- und Lizenzquelle für weitere Käufe ist offen. Die folgende Tabelle hält den früheren Stand des Referenzprojekts fest.
+
 ## Stand am 27. November 2026
 
 | Prüfung | Status | Ergebnis |
