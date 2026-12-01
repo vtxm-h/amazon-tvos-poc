@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "source": {"kind": "localImport", "id": "prime-video-linktest"},
+  "titles": [
+    {
+      "id": "prime-video-linktest-film",
+      "kind": "movie",
+      "title": "Linktest: Dune: Part Two",
+      "releaseYear": 2024,
+      "poster": "dusk",
+      "entitlement": "unknown",
+      "playbackAvailability": "unknown",
+      "primeVideoURL": "https://app.primevideo.com/detail?gti=amzn1.dv.gti.9392c069-96f9-421b-ac7a-275308e1327a"
+    }
+  ],
+  "acquisitions": [{"id": "test-purchase", "titleID": "prime-video-linktest-film", "kind": "purchase"}]
+}

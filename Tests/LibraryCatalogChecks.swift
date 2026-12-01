@@ -18,6 +18,7 @@ struct LibraryCatalogChecks {
                 ("purchases, episode rights and playback availability remain separate", { try rights(catalog) }),
                 ("deterministic sorting, filtering and empty library", { try ordering(catalog) }),
                 ("generated 400-record workload", scale),
+                ("only explicit public Prime Video title links can be opened", primeVideoLinks),
             ]
             for (name, check) in checks {
                 try check()
@@ -132,6 +133,53 @@ struct LibraryCatalogChecks {
         try require(imported[LibraryID("m")]?.entitlement == .denied
                     && imported[LibraryID("m")]?.playbackAvailability == .unavailable, "explicit negative vs unknown")
         try rejects(.invalidMetadata, data: document([denied], source: "demonstration"))
+    }
+
+    private static func primeVideoLinks() throws {
+        let id = LibraryID("link")
+        let gti = "amzn1.dv.gti.00000000-0000-0000-0000-000000000001"
+        let approved: [(input: String, web: String, app: String?)] = [
+            ("https://www.primevideo.com/detail/B000000001", "https://www.primevideo.com/detail/B000000001",
+             "aiv://aiv/detail?asin=B000000001"),
+            ("https://www.primevideo.com/region/eu/detail/Beispielfilm/0NW4P371MNSJ4Q6JS5KVBIDW8Q?ref_=test#fragment",
+             "https://www.primevideo.com/region/eu/detail/0NW4P371MNSJ4Q6JS5KVBIDW8Q", nil),
+            ("https://www.primevideo.com/-/de/detail/0NW4P371MNSJ4Q6JS5KVBIDW8Q",
+             "https://www.primevideo.com/-/de/detail/0NW4P371MNSJ4Q6JS5KVBIDW8Q", nil),
+            ("https://www.primevideo.com/detail/\(gti)",
+             "https://www.primevideo.com/detail/\(gti)", "aiv://aiv/detail?gti=\(gti)"),
+            ("https://app.primevideo.com/detail?gti=\(gti)&action=watch&ref_=test",
+             "https://app.primevideo.com/detail?gti=\(gti)", "aiv://aiv/detail?gti=\(gti)")
+        ]
+        for (input, web, app) in approved {
+            let item = title("link", extra: ["primeVideoURL": input])
+            let imported = try LocalLibraryRepository.decode(document([item]))
+            let link = imported.primeVideoLink(for: id)
+            try require(link?.webURL.absoluteString == web && link?.appURL?.absoluteString == app,
+                        "validated detail routes preserve the exact title identity")
+            let demo = try LocalLibraryRepository.decode(document([item], source: "demonstration"))
+            try require(demo.primeVideoLink(for: id) == nil, "demo must never launch a provider")
+        }
+        let rejected = [
+            "http://www.primevideo.com/detail/B000000001",
+            "https://www.primevideo.com.example.invalid/detail/B000000001",
+            "https://user@www.primevideo.com/detail/B000000001",
+            "https://www.primevideo.com:8443/detail/B000000001",
+            "aiv://aiv/play?gti=\(gti)",
+            "https://www.primevideo.com/watch/B000000001",
+            "https://www.primevideo.com/detail/B000000001%2Fexample",
+            "https://www.primevideo.com/region/eu/detail/",
+            "https://app.primevideo.com/watch?gti=\(gti)",
+            "https://app.primevideo.com/detail?gti=\(gti)&gti=B000000001",
+            "https://app.primevideo.com/detail?gti=0NW4P371MNSJ4Q6JS5KVBIDW8Q"
+        ]
+        for input in rejected {
+            let catalog = try LocalLibraryRepository.decode(document([title("link", extra: ["primeVideoURL": input])]))
+            try require(catalog.primeVideoLink(for: id) == nil, "invalid target must be unavailable")
+        }
+        let noLink = try LocalLibraryRepository.decode(document([title("link", extra: [
+            "providerIDs": [["namespace": "asin", "value": "B000000001", "marketplace": "DE"]]
+        ])]))
+        try require(noLink.primeVideoLink(for: id) == nil, "provider identifiers alone must not create links")
     }
 
     private static func ordering(_ catalog: LibraryCatalog) throws {

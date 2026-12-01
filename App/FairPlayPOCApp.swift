@@ -8,13 +8,27 @@ struct FairPlayPOCApp: App {
     var body: some Scene {
         WindowGroup {
             LibraryView(
-                repository: LocalLibraryRepository(fileURL: Bundle.main.url(forResource: "DemoLibrary", withExtension: "json")),
+                repository: LocalLibraryRepository(fileURL: purchaseLibraryURL),
                 primeSource: DemoPrimeCatalogSource(repository: LocalLibraryRepository(fileURL: Bundle.main.url(
                     forResource: "DemoPrimeLibrary", withExtension: "json"
                 ))),
                 provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace
             )
         }
+    }
+
+    private var purchaseLibraryURL: URL? {
+        let fileManager = FileManager.default
+        if let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let imported = caches.appendingPathComponent("ImportedLibrary.json", isDirectory: false)
+            if fileManager.fileExists(atPath: imported.path) { return imported }
+        }
+        #if PRIME_LINK_TEST
+        if let example = Bundle.main.url(forResource: "PrimeLinkTestLibrary", withExtension: "json") {
+            return example
+        }
+        #endif
+        return Bundle.main.url(forResource: "DemoLibrary", withExtension: "json")
     }
 }
 

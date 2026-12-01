@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct PrimeDetailPresentation {
     let availability: PrimeAvailability
@@ -15,6 +16,11 @@ struct LibraryTitleView: View {
     @Environment(\.dismiss) private var dismiss
     @FocusState private var backFocused: Bool
     @FocusState private var favoriteFocused: Bool
+    @FocusState private var primeVideoFocused: Bool
+    @State private var primeVideoOpenFailed = false
+    @State private var primeVideoOpening = false
+
+    private var primeVideoLink: PrimeVideoTitleLink? { catalog.primeVideoLink(for: title.id) }
 
     var body: some View {
         ScrollView {
@@ -28,6 +34,26 @@ struct LibraryTitleView: View {
                     .buttonStyle(LibraryControlStyle(focused: backFocused))
                     .focused($backFocused)
                     .accessibilityIdentifier("library-detail-back")
+                    if let link = primeVideoLink {
+                        Button {
+                            guard !primeVideoOpening else { return }
+                            primeVideoOpening = true
+                            primeVideoOpenFailed = false
+                            Task {
+                                defer { primeVideoOpening = false }
+                                if let appURL = link.appURL, await UIApplication.shared.open(appURL) {
+                                    return
+                                }
+                                let opened = await UIApplication.shared.open(link.webURL, options: [.universalLinksOnly: true])
+                                primeVideoOpenFailed = !opened
+                            }
+                        } label: {
+                            Label("In Prime Video öffnen", systemImage: "arrow.up.right.square")
+                        }
+                        .buttonStyle(LibraryControlStyle(focused: primeVideoFocused))
+                        .focused($primeVideoFocused)
+                        .accessibilityIdentifier("library-open-prime-video")
+                    }
                     if let prime, let isFavorite = prime.isFavorite, let toggle = prime.toggle {
                         Button(action: toggle) {
                             Label(isFavorite ? "Vormerkung entfernen" : "Merken", systemImage: isFavorite ? "bookmark.fill" : "bookmark")
@@ -99,7 +125,11 @@ struct LibraryTitleView: View {
                 }
                 Text(title.entitlement.label)
                     .accessibilityIdentifier("library-entitlement")
-                if prime != nil || catalog.playbackSelection(for: title.id) != nil {
+                if primeVideoOpenFailed {
+                    Text("tvOS konnte den Titel-Link nicht an Prime Video übergeben.")
+                        .accessibilityIdentifier("library-open-prime-video-failed")
+                }
+                if primeVideoLink == nil, prime != nil || catalog.playbackSelection(for: title.id) != nil {
                     Label("Amazon-Wiedergabe nicht verfügbar", systemImage: "play.slash")
                         .accessibilityIdentifier("library-playback-unavailable")
                 }

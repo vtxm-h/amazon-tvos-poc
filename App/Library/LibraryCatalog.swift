@@ -83,6 +83,7 @@ struct LibraryTitle: Decodable, Identifiable, Sendable {
     let number: Int?
     let entitlement: Entitlement
     let playbackAvailability: PlaybackAvailability
+    var primeVideoURL: URL?
 }
 
 struct LibraryAcquisition: Decodable, Sendable {
@@ -107,6 +108,64 @@ struct LibraryPlaybackSelection: Equatable, Sendable {
     let editionID: LibraryID?
     let providerIDs: [LibraryProviderID]
     let source: LibrarySource
+}
+
+struct PrimeVideoTitleLink: Equatable, Sendable {
+    let webURL: URL
+    let appURL: URL?
+
+    init?(_ url: URL) {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil else { return nil }
+
+        if parts.host?.lowercased() == "app.primevideo.com" {
+            let identifiers = parts.queryItems?.filter { $0.name == "gti" } ?? []
+            guard parts.percentEncodedPath == "/detail", identifiers.count == 1,
+                  let id = identifiers[0].value, let app = Self.applicationURL(for: id),
+                  let web = Self.shareURL(for: id) else { return nil }
+            webURL = web
+            appURL = app
+            return
+        }
+
+        guard parts.host?.lowercased() == "www.primevideo.com" else { return nil }
+        let segments = parts.percentEncodedPath.split(separator: "/")
+        let detailPaths: [[Substring]] = [["detail"], ["region", "eu", "detail"], ["-", "de", "detail"]]
+        guard let prefix = detailPaths.first(where: { segments.starts(with: $0) }),
+              (1...2).contains(segments.count - prefix.count), let id = segments.last,
+              id.range(of: #"^[A-Za-z0-9][A-Za-z0-9.-]{9,127}$"#, options: .regularExpression) != nil,
+              let web = URL(string: "https://www.primevideo.com/\((prefix + [id]).joined(separator: "/"))") else { return nil }
+        webURL = web
+        appURL = Self.applicationURL(for: String(id))
+    }
+
+    private static func shareURL(for id: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "app.primevideo.com"
+        components.path = "/detail"
+        components.queryItems = [URLQueryItem(name: "gti", value: id)]
+        return components.url
+    }
+
+    private static func applicationURL(for id: String) -> URL? {
+        let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        let parameter: String
+        if id.range(of: #"^amzn1\.dv\.gti\.[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"#, options: options) != nil {
+            parameter = "gti"
+        } else if id.range(of: #"^[A-Z0-9]{10}$"#, options: options) != nil {
+            parameter = "asin"
+        } else {
+            return nil
+        }
+        var components = URLComponents()
+        components.scheme = "aiv"
+        components.host = "aiv"
+        components.path = "/detail"
+        components.queryItems = [URLQueryItem(name: parameter, value: id)]
+        return components.url
+    }
 }
 
 enum LibraryFilter: String, CaseIterable, Identifiable {
@@ -233,6 +292,13 @@ struct LibraryCatalog: Sendable {
         return children(of: title.id).contains { season in
             !purchases(for: season.id).isEmpty || children(of: season.id).contains { !purchases(for: $0.id).isEmpty }
         }
+    }
+
+    func primeVideoLink(for id: LibraryID) -> PrimeVideoTitleLink? {
+        guard source.kind == .localImport,
+              let title = titlesByID[id], title.kind == .movie || title.kind == .episode,
+              let url = title.primeVideoURL else { return nil }
+        return PrimeVideoTitleLink(url)
     }
 
     func playbackSelection(for id: LibraryID) -> LibraryPlaybackSelection? {

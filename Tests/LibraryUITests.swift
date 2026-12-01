@@ -2,6 +2,24 @@ import XCTest
 
 final class LibraryUITests: XCTestCase {
     @MainActor
+    func testImportedPrimeVideoLinkReportsUnavailableDestination() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let poster = app.buttons["library-poster-prime-video-linktest-film"]
+        try XCTSkipUnless(poster.waitForExistence(timeout: 5), "Load the local ImportedLibrary.json test fixture first")
+        XCTAssertTrue(hasFocus(poster))
+        let remote = XCUIRemote.shared
+        remote.press(.select)
+        let button = app.buttons["library-open-prime-video"]
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        if !hasFocus(button) { remote.press(.right) }
+        XCTAssertTrue(hasFocus(button))
+        remote.press(.select)
+        XCTAssertTrue(app.staticTexts["library-open-prime-video-failed"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testMovieGridRestoresFocusAfterBack() {
         continueAfterFailure = false
         let app = XCUIApplication()
