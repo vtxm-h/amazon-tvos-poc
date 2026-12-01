@@ -154,6 +154,8 @@ Die öffentlich geprüften Amazon-Unterlagen beschreiben das LWA-Kundenprofil un
 
 ## 12. Nativer Amazon-Serviceclient im tvOS-Target
 
+Historischer Stand des LWA-Adapters. Der neue Geräte-Anmeldeweg und die echte Kaufbibliothek sind in Abschnitt 13 beschrieben.
+
 Der Branch `feature/native-amazon-service-client` baut auf `58b62ed` auf. Die App hat unter **Amazon-Konto** einen nativen Einstieg für den dokumentierten Login-with-Amazon-Geräteflow. Die bisherige Kommandozeilenprobe verwendet dieselbe Implementierung. Für einen Build mit der eigenen bereits registrierten Gerätekennung dient `AMAZON_LWA_DEVICE_CLIENT_ID` als lokale Xcode-Buildeinstellung. Beim Gerätekonto-Login zeigt die App ausschließlich den offiziellen Bestätigungsschritt und den kurzlebigen Benutzercode. [Eigene LWA-Geräteregistrierung](https://developer.amazon.com/docs/login-with-amazon/register-other-platforms-cbl-docs.html) · [LWA-Erneuerung](https://developer.amazon.com/docs/login-with-amazon/retrieve-token-other-platforms-cbl-docs.html)
 
 [LoginWithAmazon.swift](../App/AmazonService/LoginWithAmazon.swift) verifiziert das Konto mit dem LWA-Profilabruf. Der Access-Token bleibt bei dieser Operation. Das Erneuerungstoken liegt je Geräteclient im lokalen, nicht synchronisierten Schlüsselbund. Wiederaufnahme, Tokenrotation, Ablauf und Abmeldung gehören zum App-Lebenszyklus. Die Anmeldung und die separate Prime-Video-Dienstfreigabe haben eigene Zustände. Ein Profilabruf allein startet keinen Kauf- oder Wiedergabeabruf. [Amazon zum LWA-Profil](https://developer.amazon.com/docs/login-with-amazon/customer-profile-other-platforms-cbl-docs.html)
@@ -167,3 +169,12 @@ Der eigene Prime-Video-Vertrag für Registrierung, Session und Verbraucher-Endpu
 Fünf unabhängige Clientprüfungen decken den Abbruch vor dem ersten Tokenabruf, Erneuerung und Rotation, Ablauf ohne gültigen Grant, Dienstablehnung und Kontomismatch sowie den durchgängigen Weg von zwei überlappenden Kaufseiten über Katalog und Details zu zwei Titelkontexten und sitzungsgebundener Lizenz ab. Die Prüfung verwendet isolierte Antworten. Der Anbieter muss für die Live-Abnahme eine eigene Client-Registrierung beziehungsweise einen akzeptierten Grant samt dokumentierter Bibliotheks-, Playback- und FairPlay-Operation bereitstellen.
 
 Das tvOS-Target kompiliert für Simulator und Gerät. Die gezielten Simulatorprüfungen bestätigten Kontoansicht ohne Gerätekennung und Rückkehr zur vorherigen Bibliotheksauswahl. Der Gerätebuild wurde nicht installiert.
+
+## 13. Geräteanmeldung und echte Kaufbibliothek im nativen Client
+
+Der erfolgreiche Python-Referenzlauf hat Anmeldung mit Bestätigungscode, Geräteregistrierung, Erneuerung und den DE-Marktplatz bestätigt. Der anschließende [Bibliothekslauf](../Tools/PrimeDeviceLogin/evidence/2026-12-01-library-traversal.md) verarbeitete 23 Seiten mit 445 Einträgen und 444 verschiedenen Titeln: 372 Filme und 72 Staffeln. Alle Seiten antworteten mit HTTP 200; es blieben keine ungeparsten Titelknoten.
+
+`feature/native-device-library` übernimmt diesen Ablauf in einen eigenständigen Swift-Geräteclient und verbindet ihn mit Kontoansicht und Bibliothek. Die native Anmeldung verlangt keine LWA-Client-ID-Konfiguration. Der Schlüsselbund hält die vollständige Geräte-Sitzung zusammen. Die Pagination unterstützt die tatsächlich beobachteten `yvl`-/`widgets`-Antworten mit leerem `apiPath`. Staffeln bleiben auch ohne übergeordnete Serie sichtbar. Mitgliedschaft in der Bibliothek wird getrennt von Kaufbeleg und Wiedergaberecht modelliert.
+
+Implementierung, aktueller Validierungsstand und ausführbare Mac-Schritte stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](Native-Prime-Device-Library.md). Der bisherige Live-Nachweis stammt aus dem Python-Experiment; ein nativer Login und die echte Bibliotheksanzeige auf dem Apple TV müssen mit diesem Swift-Stand noch geprüft werden. Der neue Client liefert noch keine Amazon-Wiedergabekontexte oder FairPlay-Lizenzen.
+

@@ -4,6 +4,8 @@ SwiftUI-App mit einem echten tvOS-Target ab tvOS 17. Die beiden Wiedergabetasten
 
 ## Prime Video · Projektstand am 1. Dezember 2026
 
+Der Branch `feature/native-device-library` integriert den funktionierenden Geräte-Anmeldeweg, die Sitzungserneuerung im Schlüsselbund und die paginierte Amazon.de-Kaufbibliothek direkt in die tvOS-App. Der Python-Referenzlauf lieferte 444 verschiedene Titel auf 23 Seiten. Umsetzung, Teststand und Öffnen auf dem Entwicklungsmac stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](docs/Native-Prime-Device-Library.md).
+
 Die [Projektdokumentation zu Prime Video auf Apple TV](docs/Prime-Video-Apple-TV.md) bündelt Quellen, Versuchsaufbauten und Geräteergebnisse. Im separaten nativen Testbuild lief ein Amazon.de-Kauffilm mit Bild und Ton am Apple TV. Die wiederverwendbare Kontext- und Lizenzquelle für weitere Käufe ist offen. Die folgende Tabelle hält den früheren Stand des Referenzprojekts fest.
 
 ## Stand am 27. November 2026
@@ -119,3 +121,4 @@ Für den Amazon-Kauffilm denselben Gerätetest erst mit einem von Amazon für di
 ## Kanonischer Forschungsstand
 
 Der [Forschungsstand vom 28. November 2026](docs/REFERENCE_BASELINE.md) verlinkt den vollständigen forensischen Audit, das Register mit 69 Evidenz-IDs und den Reset Point für die Fortsetzung. Das native tvOS-Projekt bleibt aktiv.
+
