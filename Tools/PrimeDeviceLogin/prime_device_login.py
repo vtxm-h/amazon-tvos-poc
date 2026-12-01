@@ -756,7 +756,7 @@ def report_library_error(response: Response, session: DeviceSession, continuatio
         report("library", amazon_message=json.dumps(" | ".join(dict.fromkeys(messages))[:500], ensure_ascii=False))
 
 
-def parse_library_page(document: dict, start_index: int) -> dict:
+def parse_library_page(document: dict, start_index: int, model_observer=None) -> dict:
     resource = document.get("resource")
     root = resource if isinstance(resource, dict) else document
     root_path = "resource" if isinstance(resource, dict) else "root"
@@ -808,10 +808,13 @@ def parse_library_page(document: dict, start_index: int) -> dict:
         raw_nodes += len(nodes)
         model_keys = set()
         list_parsed = 0
-        for element in nodes:
+        for index, element in enumerate(nodes):
             model = element.get("model", element) if isinstance(element, dict) else None
             if not isinstance(model, dict):
                 model = element if isinstance(element, dict) else {}
+            if model_observer is not None:
+                suffix = ".model" if isinstance(element, dict) and isinstance(element.get("model"), dict) else ""
+                model_observer(model, f"{path}[{index}]" + suffix)
             model_keys.update(shape_keys(model))
             if model.get("textType") == "EMPTY_CUSTOMER_LIST":
                 empty_marker = True
@@ -869,18 +872,23 @@ def parse_library_page(document: dict, start_index: int) -> dict:
 
 
 def fetch_library_page(transport, session: DeviceSession, start_index: int = 0,
-                       continuation: dict | None = None, page_type: str = "library"):
+                       continuation: dict | None = None, page_type: str = "library",
+                       observer=None, quiet: bool = False):
     headers = {**BASE_HEADERS, "X-Requested-With": APP_NAME, "Accept": "application/json",
                "Authorization": "Bearer " + session.access_token}
     response = transport.request("library", "GET", library_request_url(session, start_index, continuation, page_type), headers)
-    if not 200 <= response.status < 300:
+    if not quiet and not 200 <= response.status < 300:
         report_library_error(response, session, continuation)
     document = json_response(response, "library")
     for node in (document, document.get("resource")):
         if isinstance(node, dict) and isinstance(node.get("metadata"), dict) and "errorId" in node["metadata"]:
-            report_library_error(response, session, continuation)
+            if not quiet:
+                report_library_error(response, session, continuation)
             raise FlowError("library", "service_error")
-    page = parse_library_page(document, start_index)
+    if observer is not None:
+        observer.begin_page(document, start_index)
+    page = parse_library_page(document, start_index,
+                              observer.observe_model if observer is not None else None)
     next_params, info = library_continuation(document, start_index, page_type, response.url)
     page["continuation"] = info
     # Values remain separate: only page is ever written to the metadata export.
@@ -892,7 +900,7 @@ def read_library_page(transport, session: DeviceSession, start_index: int = 0) -
 
 
 def read_all_library_pages(transport, session: DeviceSession, session_path: Path,
-                           max_pages: int = 100) -> dict:
+                           max_pages: int = 100, observer=None, quiet: bool = False) -> dict:
     """Follow server pagination parameters, preserving partial results on failure.
 
     The stopping response is recorded. Reaching it does not independently prove
@@ -917,7 +925,8 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
                 refresh_session(transport, session)
                 save_session(session_path, session)
                 report("refresh", result="tokens_saved")
-            page, next_params = fetch_library_page(transport, session, start_index, continuation, page_type)
+            page, next_params = fetch_library_page(transport, session, start_index, continuation, page_type,
+                                                   observer=observer, quiet=quiet)
             summary = {key: value for key, value in page.items() if key != "items"}
             summary["page_number"] = number
             pages.append(summary)
@@ -931,7 +940,8 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
             report("library_page", page=number, start_index=start_index, result=page["result"],
                    entries=len(page["items"]), source_nodes=page["advance_nodes"])
             info = page["continuation"]
-            report("library_pagination", **info)
+            if not quiet:
+                report("library_pagination", **info)
 
             if page["result"] == "empty_customer_list":
                 if info["state"] in {"next", "invalid"}:
@@ -966,7 +976,8 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
                 break
             if next_params is None:
                 stop_reason = info.get("reason", "missing_initial_continuation")
-                report("library", response_shape=json.dumps(page["shape"], separators=(",", ":")))
+                if not quiet:
+                    report("library", response_shape=json.dumps(page["shape"], separators=(",", ":")))
                 break
             fingerprint = (next_params.api_path, next_params.page_type, tuple(sorted(next_params.items())))
             if fingerprint in seen_continuations:
@@ -1006,6 +1017,274 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
         "counts_by_content_type": {key: len(ids) for key, ids in sorted(type_ids.items())},
         "items": entries, "pages": pages,
     }
+
+
+class LibraryVisibilityProbe:
+    """Bounded observations, never a hidden-title classifier or an action client.
+
+    Filters follow the response shapes inspected by Sandmann's getFilter:
+    filters/refineCollection, categoryGroups/categories, currentlyApplied and
+    isSelected. Parameter values are private even when nested in an action.
+    """
+
+    MAX_MATCHES = 100
+    MAX_FILTERS = 80
+    MAX_FIELDS = 80
+    FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}\Z")
+    PRIVATE_KEY = re.compile(r"token|cookie|secret|password|credential|authorization|signature|"
+                             r"session|device.?id|device.?serial|swift.?id|customer|account|email", re.I)
+    STATUS_KEY = re.compile(r"state|status|visib|hidden|hide|suppress|archiv|deleted|owned|ownership|"
+                            r"purchas|entitle|available|availability|select|applied|playable|allowed|restricted|blocked", re.I)
+    FILTER_KEYS = {"refineModel", "filters", "refineCollection", "categoryGroups", "categories"}
+
+    def __init__(self, titles: list[str], session: DeviceSession):
+        self.titles = titles
+        self.needles = [title.casefold() for title in titles]
+        self.session = session
+        self.private_values = set()
+        self.initial = {"observed": False, "refine_models": [], "filters": [], "capture_truncated": False}
+        self.matches = []
+        self.matched_models = 0
+        self.query_counts = [0 for _ in titles]
+        self.page_number = 0
+        self.start_index = 0
+
+    def _remember_private(self, node, private=False, depth=0):
+        # Walk the complete JSON for secret *redaction*, without retaining it.
+        if depth > 30:
+            return
+        if isinstance(node, dict):
+            for key, value in node.items():
+                # Ordinary filter/routing values may also be valid public labels.
+                # No parameter values are copied into the report in the first place.
+                guarded = private or bool(self.PRIVATE_KEY.search(str(key)))
+                self._remember_private(value, guarded, depth + 1)
+        elif isinstance(node, list):
+            for value in node:
+                self._remember_private(value, private, depth + 1)
+        elif private and isinstance(node, str) and node:
+            self.private_values.update((node, urllib.parse.quote(node, safe=""), urllib.parse.quote_plus(node, safe="")))
+
+    def _safe_text(self, value, limit=200):
+        if not isinstance(value, str) or not value.strip() or len(value) > limit:
+            return None
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            return None
+        if re.search(r"(?i)https?[:%]|://|www\.|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", value):
+            return None
+        if any(value == secret or (len(secret) >= 4 and secret in value) for secret in self.private_values):
+            return None
+        return value.strip()
+
+    def _keys(self, node):
+        if not isinstance(node, dict):
+            return []
+        return sorted(key for key in node if isinstance(key, str) and self.FIELD.fullmatch(key)
+                      and self._safe_text(key, 64) is not None)[:self.MAX_FIELDS]
+
+    def _walk(self, node, path="", depth=0):
+        """Inspect model structure only; skip private containers and parameters."""
+        if depth > 12:
+            return
+        if isinstance(node, dict):
+            yield path, node
+            for key in self._keys(node):
+                if key == "parameters" or self.PRIVATE_KEY.search(key):
+                    continue
+                yield from self._walk(node[key], path + "." + key, depth + 1)
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                yield from self._walk(value, f"{path}[{index}]", depth + 1)
+
+    def _parameter_keys(self, node):
+        keys = set()
+        for _, child in self._walk(node):
+            if isinstance(child.get("parameters"), dict):
+                keys.update(self._keys(child["parameters"]))
+        return sorted(keys)[:self.MAX_FIELDS]
+
+    @staticmethod
+    def _value_type(value):
+        if value is None:
+            return "null"
+        if isinstance(value, bool):
+            return "boolean"
+        if isinstance(value, dict):
+            return "object"
+        if isinstance(value, list):
+            return "array"
+        if isinstance(value, str):
+            return "string"
+        return "number" if isinstance(value, (int, float)) else "other"
+
+    def _statuses(self, node):
+        fields = []
+
+        def collect(value, path="", depth=0):
+            if depth > 6 or len(fields) >= self.MAX_FIELDS:
+                return
+            if isinstance(value, dict):
+                for key in self._keys(value):
+                    if key == "parameters" or "action" in key.lower() or self.PRIVATE_KEY.search(key):
+                        continue
+                    child = value[key]
+                    location = path + "." + key if path else key
+                    if isinstance(child, bool) or self.STATUS_KEY.search(key):
+                        observed = {"path": location, "value_type": self._value_type(child)}
+                        if isinstance(child, bool) or child is None:
+                            observed["value"] = child
+                        elif (isinstance(child, str) and re.fullmatch(r"[A-Za-z][A-Za-z _-]{0,47}", child)
+                              and self._safe_text(child, 48) is not None):
+                            observed["value"] = child
+                        elif not isinstance(child, (dict, list)):
+                            observed["value_omitted"] = True
+                        if not isinstance(child, (dict, list)):
+                            fields.append(observed)
+                            if len(fields) >= self.MAX_FIELDS:
+                                break
+                    collect(child, location, depth + 1)
+            elif isinstance(value, list):
+                for index, child in enumerate(value[:self.MAX_FIELDS]):
+                    collect(child, f"{path}[{index}]", depth + 1)
+
+        collect(node)
+        return fields
+
+    def _action_shape(self, action):
+        shape = {"value_type": self._value_type(action), "keys": self._keys(action),
+                 "parameter_keys": self._parameter_keys(action)}
+        nodes = []
+        for path, child in self._walk(action):
+            if len(nodes) == 20:
+                shape["structure_truncated"] = True
+                break
+            nodes.append({"path": path or ".", "keys": self._keys(child)})
+        shape["structure"] = nodes
+        return shape
+
+    def begin_page(self, document, start_index):
+        self.page_number += 1
+        self.start_index = start_index
+        for secret in (self.session.access_token, self.session.refresh_token, self.session.device_id):
+            self._remember_private(secret, True)
+        self._remember_private(document)
+        if self.page_number != 1:
+            return
+        root = document.get("resource") if isinstance(document.get("resource"), dict) else document
+        self.initial.update(observed=True, top_level_keys=self._keys(document), resource_keys=self._keys(root))
+        for path, node in self._walk(document, "root"):
+            if path.endswith(".refineModel"):
+                if len(self.initial["refine_models"]) < 20:
+                    self.initial["refine_models"].append({"path": path, "keys": self._keys(node),
+                        "parameter_keys": self._parameter_keys(node), "observed_flags": self._statuses(node)})
+                else:
+                    self.initial["capture_truncated"] = True
+            parts = re.sub(r"\[\d+\]", "", path).split(".")
+            if not any(key in self.FILTER_KEYS for key in parts):
+                continue
+            labels = {key: text for key in ("text", "label", "title", "name")
+                      if (text := self._safe_text(node.get(key))) is not None}
+            if not labels:
+                continue
+            if len(self.initial["filters"]) == self.MAX_FILTERS:
+                self.initial["capture_truncated"] = True
+                continue
+            flags = {key: node[key] for key in ("currentlyApplied", "isSelected", "selected")
+                     if isinstance(node.get(key), bool)}
+            self.initial["filters"].append({"path": path, "labels": labels, "keys": self._keys(node),
+                "selection_flags": flags, "parameter_keys": self._parameter_keys(node)})
+
+    def observe_model(self, model, source):
+        title = model.get("title")
+        if not isinstance(title, str):
+            return
+        matching = [index for index, needle in enumerate(self.needles) if needle in title.casefold()]
+        if not matching:
+            return
+        self.matched_models += 1
+        for index in matching:
+            self.query_counts[index] += 1
+        if len(self.matches) == self.MAX_MATCHES:
+            return
+        record = {"page_number": self.page_number, "start_index": self.start_index, "source": source,
+                  "match_title_indexes": matching, "model_keys": self._keys(model),
+                  "observed_status_fields": self._statuses(model),
+                  "remove_action_present": "removeAction" in model}
+        title = self._safe_text(title)
+        if title is not None:
+            record["title"] = title
+        identifiers = {}
+        for key in ("catalogId", "compactGti", "titleId", "id", "asin"):
+            value = self._safe_text(model.get(key), 160)
+            if value is not None and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}", value):
+                identifiers[key] = value
+        link = model.get("linkAction")
+        if isinstance(link, dict):
+            value = self._safe_text(link.get("titleId"), 160)
+            if value is not None and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}", value):
+                identifiers["linkAction.titleId"] = value
+        record["identifiers"] = identifiers
+        content_type = self._safe_text(model.get("contentType"), 48)
+        if content_type is not None and re.fullmatch(r"[A-Za-z][A-Za-z_ -]{0,47}", content_type):
+            record["contentType"] = content_type
+        record["actions"] = {key: self._action_shape(model[key]) for key in self._keys(model)
+                             if "action" in key.lower() and not self.PRIVATE_KEY.search(key)}
+        self.matches.append(record)
+
+    def result(self, traversal):
+        summary_keys = ("result", "stop_reason", "pagination_method", "snapshot_completeness", "max_pages",
+                        "page_count", "unique_title_ids", "entry_count", "unparsed_source_nodes")
+        document = {"schema_version": 1, "scope": "library_visibility_diagnostic", "read_only": True,
+                    "retrieved_at": int(time.time()), "match_mode": "casefold_substring",
+                    "match_titles": self.titles, "model_observations_by_match_title": self.query_counts,
+                    "traversal": {key: traversal[key] for key in summary_keys},
+                    "pages_observed": self.page_number, "initial_response": self.initial,
+                    "matching_model_observations": self.matched_models, "matches": self.matches,
+                    "matches_truncated": self.matched_models > len(self.matches),
+                    "limits": {"matching_models": self.MAX_MATCHES, "initial_filters": self.MAX_FILTERS,
+                               "keys_and_status_fields_per_model": self.MAX_FIELDS},
+                    "interpretation": {"hidden_state": "not_inferred",
+                        "remove_action": "action_presence_is_not_hidden_state",
+                        "missing_match": "not_observed_in_the_pages_read",
+                        "source_values": "observations_only_no_verified_visibility_contract"}}
+
+        def scrub(value):
+            # A later page may identify a private value also encountered earlier.
+            if isinstance(value, str):
+                return value if self._safe_text(value, 2000) is not None else "[redacted]"
+            if isinstance(value, list):
+                return [scrub(child) for child in value]
+            if isinstance(value, dict):
+                return {key: scrub(child) for key, child in value.items()}
+            return value
+
+        # Keep the fixed report envelope stable, including the scope used when
+        # safely replacing an earlier report. Only source-derived text needs this
+        # final pass for private values first encountered on a later page.
+        for key in ("match_titles", "initial_response", "matches"):
+            document[key] = scrub(document[key])
+        return document
+
+
+def check_visibility_output(path: Path, session_path: Path) -> None:
+    """Only replace this probe's own report, never a session or catalog export."""
+    if path.resolve() == session_path.resolve() or (path.exists() and session_path.exists()
+                                                   and path.samefile(session_path)):
+        raise FlowError("library_visibility", "output_conflicts_with_session")
+    if re.fullmatch(r"library(?:\.partial|-page-\d+)?\.json", path.name, re.I):
+        raise FlowError("library_visibility", "output_conflicts_with_library_export")
+    if path.is_symlink():
+        raise FlowError("library_visibility", "output_must_be_regular_file")
+    if path.exists():
+        try:
+            if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
+                raise ValueError
+            previous = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(previous, dict) or previous.get("scope") != "library_visibility_diagnostic"
+                    or any(key in previous for key in ("access_token", "refresh_token", "device_id", "items"))):
+                raise ValueError
+        except (ValueError, UnicodeError):
+            raise FlowError("library_visibility", "output_is_not_a_visibility_report") from None
 
 
 def default_session_path() -> Path:
@@ -1058,22 +1337,37 @@ def load_session(path: Path) -> DeviceSession:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Lokaler Prime-Video-Gerätelogin nach ScriptGod (SHIELD-Profil).")
-    parser.add_argument("command", choices=("login", "check", "refresh", "library", "library-all"))
+    parser.add_argument("command", choices=("login", "check", "refresh", "library", "library-all", "library-visibility"))
     parser.add_argument("--session", type=Path, default=default_session_path(), help="Lokale Sitzungsdatei (Standard: außerhalb des Repositorys).")
     parser.add_argument("--replace", action="store_true", help="Bei login ausdrücklich eine neue Gerätesitzung anlegen.")
     parser.add_argument("--start-index", type=int, default=0, help="Bibliotheksseite ab diesem Index; 0 lädt die erste Seite.")
-    parser.add_argument("--output", type=Path, help="Zieldatei für die Bibliotheksseite oder den Bibliotheksabruf.")
-    parser.add_argument("--max-pages", type=int, default=100, help="Maximale Seitenzahl für library-all (Standard: 100).")
+    parser.add_argument("--output", type=Path, help="Zieldatei für Bibliotheksdaten oder den Sichtbarkeitsbericht.")
+    parser.add_argument("--max-pages", type=int, default=100, help="Maximale Seitenzahl für library-all/library-visibility (Standard: 100).")
+    parser.add_argument("--match-title", action="append", default=[],
+                        help="Titelteil für library-visibility; mehrfach möglich, ohne Änderung der Bibliothek.")
     args = parser.parse_args(argv)
     if args.replace and args.command != "login":
         parser.error("--replace ist nur mit login möglich")
     if args.start_index < 0 or (args.command != "library" and args.start_index):
         parser.error("--start-index muss nichtnegativ sein und ist nur mit library möglich")
-    if args.output and args.command not in {"library", "library-all"}:
-        parser.error("--output ist nur mit library oder library-all möglich")
-    if args.max_pages < 1 or (args.command != "library-all" and args.max_pages != 100):
-        parser.error("--max-pages muss positiv sein und ist nur mit library-all möglich")
+    if args.output and args.command not in {"library", "library-all", "library-visibility"}:
+        parser.error("--output ist nur mit einem Bibliotheksbefehl möglich")
+    if args.max_pages < 1 or (args.command not in {"library-all", "library-visibility"} and args.max_pages != 100):
+        parser.error("--max-pages muss positiv sein und ist nur mit library-all/library-visibility möglich")
+    if args.command == "library-visibility":
+        args.match_title = [value.strip() for value in args.match_title]
+        if (not args.match_title or len(args.match_title) > 20
+                or any(not value or len(value) > 160 or any(ord(char) < 32 or ord(char) == 127 for char in value)
+                       for value in args.match_title)):
+            parser.error("library-visibility benötigt 1 bis 20 nichtleere --match-title Angaben (je maximal 160 Zeichen)")
+    elif args.match_title:
+        parser.error("--match-title ist nur mit library-visibility möglich")
     try:
+        if args.command == "library-visibility":
+            output = args.output or args.session.parent / "visibility-report.json"
+            partial_output = output.with_name(output.stem + ".partial" + output.suffix)
+            check_visibility_output(output, args.session)
+            check_visibility_output(partial_output, args.session)
         transport = Transport()
         registered = False
         if args.command == "login" and (args.replace or not args.session.exists()):
@@ -1104,6 +1398,20 @@ def main(argv=None) -> int:
             report("refresh", result="tokens_saved")
         read_marketplace(transport, session)
         save_session(args.session, session)
+        if args.command == "library-visibility":
+            probe = LibraryVisibilityProbe(args.match_title, session)
+            library = read_all_library_pages(transport, session, args.session, args.max_pages,
+                                             observer=probe, quiet=True)
+            finished = library["result"] == "enumeration_finished"
+            destination = output if finished else partial_output
+            check_visibility_output(destination, args.session)
+            visibility = probe.result(library)
+            save_private_json(destination, visibility)
+            report("library_visibility", result=library["result"], stop_reason=library["stop_reason"],
+                   pages=library["page_count"], matching_models=probe.matched_models,
+                   captured_models=len(probe.matches), hidden_state="not_inferred")
+            report("library_visibility", result="saved", path=json.dumps(str(destination), ensure_ascii=False))
+            return 0 if finished else 130 if library["stop_reason"] == "cancelled" else 1
         if args.command == "library-all":
             output = args.output or args.session.parent / "library.json"
             partial_output = output.with_name(output.stem + ".partial" + output.suffix)

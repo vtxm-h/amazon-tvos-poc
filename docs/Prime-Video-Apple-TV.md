@@ -6,7 +6,7 @@ Stand 1. Dezember 2026. Projekt `amazon-tvos-poc`. Dokumentiert sind Quellcodean
 
 **Die native Geräteanmeldung und die Anzeige der echten Kaufbibliothek sind inzwischen am Apple TV bestätigt.** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200; anschließend waren die Cover sichtbar. Der neue Geräteclient hat noch keinen Amazon-Film gestartet. [Nativer Gerätelauf](evidence/2026-12-01-native-device-library-live.md)
 
-**Aktuelle Nachbesserung: Covercache v2, vollständige Bildansicht und zusätzliche Details.** Zwei öffentlich geprüfte Cover sind 3:4-Hochkantbilder; die kleineren 720-Pixel-Varianten wurden erfolgreich abgerufen. Der Code ergänzt begrenzte Bildtransfers, einen Cache für verkleinerte Bilder und titelbezogene Amazon-Metadaten. Verlässlich deutsche Beschreibungen werden bevorzugt. CI- und Geräteprüfung dieser Nachbesserung stehen noch aus; Play-Anschluss und Basis-Prime-Katalog bleiben offen. [Messwerte und neuer Nutzerbefund](evidence/2026-12-01-artwork-and-details.md)
+**Aktuelle Nachbesserung: fünf Kacheln pro Reihe, Dunkelblau und englische Beschreibungen.** Der Nutzer hat die vorige deutsche Sprachpräferenz ausdrücklich geändert. Covercache v2 und zusätzliche Metadaten bleiben erhalten. Neue Aktionen prüfen Film- beziehungsweise Trailerressourcen über die registrierte Gerätesitzung; sie starten noch kein Video. Für ausgeblendete Käufe steht ein gezielter Bibliotheksvergleich bereit. Filmstart, automatische Ausblendung und Basis-Prime-Katalog bleiben offen. [Aktueller Umfang und Prüfstand](evidence/2026-12-01-blue-english-playback-probes.md)
 
 ## 1. Ziel und Messkriterien
 
@@ -209,4 +209,14 @@ Requests fordern Deutsch an. Eine lokale Sprachbewertung bevorzugt verlässlich 
 Für Codecommit `5786c3b1537da58de9805b78a2be148d655c5f59` bestanden [98 Swift-Prüfungen, Simulatorbuild, unsignierter Gerätebuild und zwei Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176) unter Xcode 26.6. Die UI-Tests prüfen die native Anmeldeansicht und die Fokuswiederherstellung nach Filmdetails. Der historische Erfolg mit 83 Prüfungen in Abschnitt 14 gehört zur ersten Coverkorrektur. Ein authentifizierter Detailabruf und das Coververhalten dieser neuen Version auf dem physischen Apple TV stehen noch aus.
 
 Bereits in Amazon ausgeblendete Käufe erscheinen laut Nutzer weiter in unserer Bibliothek. Die Übernahme dieses Zustands ist noch offen; servergelieferte Bibliotheksfilter sind der nächste konkrete Ansatz. [Untersuchungsstand](evidence/2026-12-01-artwork-and-details.md#bereits-bei-amazon-ausgeblendete-käufe). Play-Anschluss und Basis-Prime-Katalog bleiben ebenfalls offen.
+
+## 16. Fünf Spalten, Dunkelblau, Englisch und konkrete Ressourcenprüfungen
+
+Der Nutzer begrenzte das gewünschte Raster auf fünf Kacheln pro Reihe und änderte die Farbpräferenz auf Dunkelblau. Nach dem Lesen der deutschen Texte wünscht er ausdrücklich englische Beschreibungen. Der Code setzt diese drei Änderungen um; Bibliotheksbezeichnungen und Marktplatz bleiben deutsch beziehungsweise DE.
+
+Der neue Ressourcenrequest folgt ScriptGods `GetPlaybackResources` für `Feature` oder `Trailer`. Die native Detailansicht bietet **Wiedergabe prüfen** sowie bei gemeldetem Trailer **Trailer prüfen**. Die Requests verwenden die bestehende Gerätesitzung und melden HTTP-Status und erkannte Ressourcenform. Sie führen noch keinen Film- oder Trailerstart aus. Player und FairPlay-Handler bleiben unverändert.
+
+Als konkret ausgeblendeten Kauf nannte der Nutzer **Die Farbe Lila**, daneben Star-Wars-Beigaben aus einer Box ohne genaue Titelangaben. Der neue Python-Befehl `library-visibility` sammelt die entsprechenden Titelmodelle und Bibliotheksfilter in einem bereinigten Bericht. Er führt keine Amazon-Ausblendaktion aus und filtert die App nicht anhand dieser Namen. Alle 35 Python-Prüfungen bestanden; der tatsächliche Antwortvergleich mit dem Nutzerkonto steht aus.
+
+Codecommit, Quellen und der laufende Swift-/tvOS-Prüfstand sind in [Fünf Spalten, Dunkelblau, englische Beschreibungen und Ressourcenprüfungen](evidence/2026-12-01-blue-english-playback-probes.md) dokumentiert.
 

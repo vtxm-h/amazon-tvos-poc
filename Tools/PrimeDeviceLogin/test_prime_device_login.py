@@ -695,5 +695,238 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
                             self.assertNotIn(secret, output.getvalue())
 
 
+class LibraryVisibilityChecks(unittest.TestCase):
+    def session(self, folder, expired=False):
+        path = Path(folder) / "device-session.json"
+        value = login.DeviceSession("private-access-secret", "private-refresh-secret", "d" * 32,
+                                    3600, int(time.time()) + (-1 if expired else 3600),
+                                    marketplace=login.MARKETPLACE_DE)
+        login.save_session(path, value)
+        return path, value
+
+    def run_probe(self, session_path, transport, *extra):
+        output = io.StringIO()
+        with patch.object(login, "Transport", return_value=transport), contextlib.redirect_stdout(output):
+            code = login.main(["library-visibility", "--session", str(session_path),
+                               "--match-title", "Die Farbe Lila", *extra])
+        return code, output.getvalue()
+
+    def test_reads_all_pages_matches_editions_and_observes_filters_without_hiding(self):
+        first = {"resource": {"refineModel": {"filters": [{"refineCollection": [
+            {"text": "Alle Titel", "currentlyApplied": True, "isSelected": False,
+             "navigationAction": {"pageContext": {"parameters": {"serviceToken": "private-filter-cursor",
+                 "filterLibrary": "ALL", "swiftId": "private-filter-id"}}}},
+            {"text": "Filme", "isSelected": False, "parameters": {"filterLibrary": "MOVIES"}}]}]},
+            "titles": [{"collectionItemList": [
+                {"model": {"catalogId": "movie-1985", "title": "Die Farbe Lila (1985)", "contentType": "MOVIE",
+                           "visibility": {"state": "VISIBLE", "isHidden": False},
+                           "removeAction": {"type": "Remove", "parameters": {"serviceToken": "private-removal"}}}},
+                {"catalogId": "unrelated", "title": "Unrelated acquired title", "isHidden": True}],
+                "paginationModel": {"parameters": {"startIndex": 20, "serviceToken": "private-page-cursor"}}}]}}
+        last = {"resource": {"collectionItemList": [
+            {"catalogId": "movie-2023", "compactGti": "amzn1.dv.gti.fixture", "title": "DIE FARBE LILA (2023)",
+             "contentType": "MOVIE", "purchaseState": "OWNED", "isBonus": False},
+            {"catalogId": "bonus-1", "title": "Star Wars: Box Bonus", "contentType": "MOVIE", "isBonus": True}],
+            "categoryGroups": [{"categories": [{"text": "Later page filter must not replace initial filters"}]}],
+            "paginationModel": None}}
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, session = self.session(folder)
+            existing_export = Path(folder) / "library.json"
+            existing_export.write_text('{"previous_export":"keep"}\n')
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, first), (200, {}, last)])
+            code, console = self.run_probe(session_path, transport, "--match-title", "Star Wars: Box Bonus")
+            path = Path(folder) / "visibility-report.json"
+            saved = json.loads(path.read_text())
+            self.assertEqual(code, 0)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(existing_export.read_text(), '{"previous_export":"keep"}\n')
+            self.assertEqual(login.load_session(session_path).device_id, session.device_id)
+            self.assertEqual(saved["traversal"]["result"], "enumeration_finished")
+            self.assertEqual(saved["traversal"]["unique_title_ids"], 4)  # Matching did not filter the traversal.
+            self.assertEqual(saved["model_observations_by_match_title"], [2, 1])
+            self.assertEqual([item["identifiers"]["catalogId"] for item in saved["matches"]],
+                             ["movie-1985", "movie-2023", "bonus-1"])
+            self.assertEqual(saved["matches"][0]["source"], "resource.titles[0].collectionItemList[0].model")
+            self.assertEqual(saved["matches"][0]["observed_status_fields"], [
+                {"path": "visibility.isHidden", "value_type": "boolean", "value": False},
+                {"path": "visibility.state", "value_type": "string", "value": "VISIBLE"}])
+            filters = saved["initial_response"]["filters"]
+            self.assertEqual([item["labels"]["text"] for item in filters], ["Alle Titel", "Filme"])
+            self.assertEqual(filters[0]["selection_flags"], {"currentlyApplied": True, "isSelected": False})
+            self.assertEqual(filters[0]["parameter_keys"], ["filterLibrary", "serviceToken", "swiftId"])
+            self.assertTrue(saved["matches"][0]["remove_action_present"])
+            self.assertFalse(saved["matches"][1]["remove_action_present"])
+            self.assertEqual(saved["matches"][0]["actions"]["removeAction"]["keys"], ["parameters", "type"])
+            self.assertEqual(saved["interpretation"]["hidden_state"], "not_inferred")
+            self.assertNotIn("isHidden", saved["matches"][1])
+            self.assertNotIn("Unrelated acquired title", path.read_text())
+            self.assertEqual([request[1] for request in transport.requests], ["GET", "GET", "GET"])
+            self.assertEqual(parse_qs(urlsplit(transport.requests[-1][2]).query)["serviceToken"], ["private-page-cursor"])
+            self.assertNotIn("private-page-cursor", console + path.read_text())
+
+    def test_report_and_console_exclude_credentials_urls_and_nested_parameter_values(self):
+        cursor = "opaque-query+/=&%"
+        cookie = "private-cookie-value"
+        private_url = "https://example.test/mutate?serviceToken=opaque-query"
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, session = self.session(folder)
+            first = {"resource": {"refineModel": {"filters": [
+                {"text": "Filme", "currentlyApplied": True, "parameters": {"serviceToken": cursor}},
+                {"text": "Label " + cookie, "parameters": {"cookie": cookie}}]},
+                "collectionItemList": [{"catalogId": "safe-id", "titleId": session.access_token,
+                    "title": "Die Farbe Lila", "contentType": private_url,
+                    "visibilityState": session.refresh_token, "isHidden": False,
+                    "status": quote(cursor, safe=""),
+                    "metadata": {"customerId": "private-customer-id", "sessionCookie": cookie},
+                    "removeAction": {"apiPath": private_url, "headers": {"Cookie": cookie},
+                        "actions": [{"parameters": {"serviceToken": cursor, "swiftId": "private-short-id"}}]},
+                    "linkAction": {"titleId": "amzn1.dv.gti.safe", "url": private_url},
+                    "playbackAction": {"licenseUrl": private_url, "access_token": session.access_token}}],
+                "paginationModel": None}}
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, first)])
+            code, console = self.run_probe(session_path, transport)
+            saved_text = (Path(folder) / "visibility-report.json").read_text()
+            saved = json.loads(saved_text)
+            self.assertEqual(code, 0)
+            model = saved["matches"][0]
+            self.assertEqual(model["identifiers"], {"catalogId": "safe-id", "linkAction.titleId": "amzn1.dv.gti.safe"})
+            self.assertEqual(model["actions"]["removeAction"]["parameter_keys"], ["serviceToken", "swiftId"])
+            self.assertNotIn("contentType", model)
+            self.assertTrue(next(item for item in model["observed_status_fields"]
+                                 if item["path"] == "visibilityState")["value_omitted"])
+            self.assertEqual(len(saved["initial_response"]["filters"]), 1)
+            for secret in (cursor, quote(cursor, safe=""), cookie, private_url, session.access_token,
+                           session.refresh_token, session.device_id, "private-customer-id", "private-short-id"):
+                self.assertNotIn(secret, saved_text + console)
+            self.assertNotIn("https://", saved_text + console)
+
+    def test_category_filters_and_raw_hidden_field_do_not_establish_a_visibility_contract(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, _ = self.session(folder)
+            body = {"resource": {"categoryGroups": [{"categories": [
+                {"text": "Käufe", "isSelected": True, "action": {"parameters": {"pageId": "private-category"}}}]}],
+                "collectionItemList": [{"catalogId": "fixture", "title": "Die Farbe Lila", "isHidden": True}],
+                "paginationModel": None}}
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, body)])
+            self.assertEqual(self.run_probe(session_path, transport)[0], 0)
+            result = json.loads((Path(folder) / "visibility-report.json").read_text())
+            self.assertEqual(result["initial_response"]["filters"][0]["selection_flags"], {"isSelected": True})
+            self.assertEqual(result["matches"][0]["observed_status_fields"],
+                             [{"path": "isHidden", "value_type": "boolean", "value": True}])
+            self.assertEqual(result["interpretation"]["hidden_state"], "not_inferred")
+            self.assertFalse(result["matches"][0]["remove_action_present"])
+
+    def test_ordinary_parameter_values_preserve_labels_and_allow_report_replacement(self):
+        first = {"resource": {"filters": [
+            {"text": "library", "currentlyApplied": True,
+             "parameters": {"pageType": "library", "filterLibrary": "OWNED"}},
+            {"text": "OWNED", "isSelected": False, "parameters": {"filterLibrary": "OWNED"}}],
+            "collectionItemList": [{"catalogId": "fixture", "title": "Die Farbe Lila", "purchaseState": "OWNED"}],
+            "paginationModel": {"parameters": {"startIndex": 20, "pageType": "library", "serviceToken": "private-cursor"}}}}
+        last = {"resource": {"collectionItemList": [], "paginationModel": None}}
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, _ = self.session(folder)
+            path = Path(folder) / "visibility-report.json"
+            for attempt in range(2):
+                with self.subTest(attempt=attempt):
+                    transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, first), (200, {}, last)])
+                    code, console = self.run_probe(session_path, transport)
+                    self.assertEqual(code, 0)
+                    saved = json.loads(path.read_text())
+                    self.assertEqual(saved["scope"], "library_visibility_diagnostic")
+                    self.assertEqual([item["labels"]["text"] for item in saved["initial_response"]["filters"]],
+                                     ["library", "OWNED"])
+                    self.assertEqual(saved["matches"][0]["observed_status_fields"][0]["value"], "OWNED")
+                    self.assertNotIn("private-cursor", console + path.read_text())
+
+    def test_partial_traversal_preserves_prior_report_and_never_treats_no_match_as_hidden(self):
+        first = {"resource": {"collectionItemList": [{"catalogId": "other", "title": "Another title"}],
+                              "paginationModel": {"parameters": {"startIndex": 20, "serviceToken": "private-cursor"}}}}
+        for responses, extra, reason in (
+                ([(200, {}, first), (503, {}, {"error": {"message": "Never echo private-error-details"}})], [], "http_error"),
+                ([(200, {}, first)], ["--max-pages", "1"], "max_pages"),
+                ([(200, {}, {"resource": {"collectionItemList": [
+                    {"catalogId": "visible", "title": "Die Farbe Lila"}, {"title": "Unparsed row"}],
+                    "paginationModel": None}})], [], "unparsed_source_entries")):
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as folder:
+                session_path, _ = self.session(folder)
+                previous = '{"scope":"library_visibility_diagnostic","previous_report":"keep"}\n'
+                finished = Path(folder) / "visibility-report.json"
+                finished.write_text(previous)
+                transport = ScriptedTransport([(200, {}, STARTUP), *responses])
+                code, console = self.run_probe(session_path, transport, *extra)
+                self.assertEqual(code, 1)
+                self.assertEqual(finished.read_text(), previous)
+                saved = json.loads((Path(folder) / "visibility-report.partial.json").read_text())
+                self.assertEqual(saved["traversal"]["result"], "partial")
+                self.assertEqual(saved["traversal"]["stop_reason"], reason)
+                self.assertEqual(saved["interpretation"]["missing_match"], "not_observed_in_the_pages_read")
+                self.assertEqual(saved["matching_model_observations"], 1 if reason == "unparsed_source_entries" else 0)
+                self.assertNotIn("private-error-details", console)
+                self.assertNotIn("private-cursor", console + json.dumps(saved))
+
+    def test_refuses_session_export_unrelated_file_and_symlink_outputs_before_network(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, _ = self.session(folder)
+            custom_export = Path(folder) / "custom-export.json"
+            custom_export.write_text('{"scope":"server_pagination_enumeration","items":[]}')
+            unrelated = Path(folder) / "notes.json"
+            unrelated.write_text('{"keep":"unrelated"}')
+            alias = Path(folder) / "alias.json"
+            alias.symlink_to(session_path)
+            hardlink = Path(folder) / "hardlink.json"
+            os.link(session_path, hardlink)
+            targets = (session_path, Path(folder) / "library.json", Path(folder) / "library-page-20.json",
+                       custom_export, unrelated, alias, hardlink)
+            for target in targets:
+                with self.subTest(target=target.name):
+                    previous = target.read_bytes() if target.exists() else None
+                    transport = ScriptedTransport([])
+                    code, _ = self.run_probe(session_path, transport, "--output", str(target))
+                    self.assertEqual(code, 1)
+                    self.assertEqual(transport.requests, [])
+                    if previous is not None:
+                        self.assertEqual(target.read_bytes(), previous)
+                    else:
+                        self.assertFalse(target.exists())
+
+    def test_renews_existing_session_without_registration_or_action_requests(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, original = self.session(folder, expired=True)
+            body = {"resource": {"collectionItemList": [{"catalogId": "fixture", "title": "Die Farbe Lila",
+                "removeAction": {"apiPath": "https://example.test/remove"}}], "paginationModel": None}}
+            transport = ScriptedTransport([(200, {}, {"access_token": "new-private-access", "expires_in": 3600,
+                "refresh_token": "new-private-refresh"}), (200, {}, STARTUP), (200, {}, body)])
+            code, console = self.run_probe(session_path, transport)
+            self.assertEqual(code, 0)
+            self.assertEqual([(request[0], request[1]) for request in transport.requests],
+                             [("refresh", "POST"), ("startup", "GET"), ("library", "GET")])
+            restored = login.load_session(session_path)
+            self.assertEqual(restored.device_id, original.device_id)
+            self.assertEqual(restored.refresh_token, "new-private-refresh")
+            text = console + (Path(folder) / "visibility-report.json").read_text()
+            self.assertNotIn("new-private-access", text)
+            self.assertNotIn("new-private-refresh", text)
+            self.assertNotIn("https://example.test/remove", text)
+
+    def test_capture_limits_are_explicit_and_do_not_stop_the_library_traversal(self):
+        count = login.LibraryVisibilityProbe.MAX_MATCHES + 1
+        body = {"resource": {"filters": [{"text": "Filter " + str(index), "isSelected": False}
+            for index in range(login.LibraryVisibilityProbe.MAX_FILTERS + 1)],
+            "collectionItemList": [{"catalogId": "id-" + str(index), "title": "Die Farbe Lila " + str(index)}
+                                   for index in range(count)], "paginationModel": None}}
+        with tempfile.TemporaryDirectory() as folder:
+            session_path, _ = self.session(folder)
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, body)])
+            self.assertEqual(self.run_probe(session_path, transport)[0], 0)
+            saved = json.loads((Path(folder) / "visibility-report.json").read_text())
+            self.assertEqual(saved["matching_model_observations"], count)
+            self.assertEqual(saved["traversal"]["unique_title_ids"], count)
+            self.assertEqual(len(saved["matches"]), count - 1)
+            self.assertTrue(saved["matches_truncated"])
+            self.assertTrue(saved["initial_response"]["capture_truncated"])
+            self.assertEqual(saved["traversal"]["result"], "enumeration_finished")
+
+
 if __name__ == "__main__":
     unittest.main()

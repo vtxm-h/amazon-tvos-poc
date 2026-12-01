@@ -4,7 +4,7 @@ This tool implements ScriptGod's existing SHIELD-reference login and device regi
 
 **Live results, 2026-12-01:** Device login and MFA completed, the registered session was saved and renewed successfully in later processes, and the DE purchase-library traversal succeeded at code commit `b401a82e18cb318c607370ba3166a903a2a26447`. All 23 library requests returned HTTP 200. The export contains **444 unique titles: 372 movies and 72 seasons**, with zero unparsed source nodes. The final response ended the continuation, and the helper saved `library.json` on the Mac. [Successful traversal evidence and operation log](evidence/2026-12-01-library-traversal.md).
 
-The measured continuation uses `pageType=yvl`, `paginationType=widgets`, no nonempty `apiPath`, and the existing `libraryNext/v2.js` route with all returned parameters plus `pageSize=20`. The earlier offset-only request and two local routing stops are retained in the historical record below. Native integration is the next development step.
+The measured continuation uses `pageType=yvl`, `paginationType=widgets`, no nonempty `apiPath`, and the existing `libraryNext/v2.js` route with all returned parameters plus `pageSize=20`. The earlier offset-only request and two local routing stops are retained in the historical record below. The same device-login and library flow is now integrated in the native app; see the relationship section below.
 
 ## Run on the Mac
 
@@ -44,7 +44,7 @@ On macOS the default session file is:
 ~/Library/Application Support/PrimeTVPOC/device-session.json
 ```
 
-It is a local JSON file with mode `0600`, written atomically outside the checkout. It contains credentials and must not be shared. This experiment does not claim Keychain storage; the eventual native implementation should keep device identity and service credentials together in a separate Keychain entry. A custom file can be selected with `--session /absolute/path/device-session.json`.
+It is a local JSON file with mode `0600`, written atomically outside the checkout. It contains credentials and must not be shared. The independent native app stores its own device identity and service credentials together in a separate Keychain entry. A custom helper file can be selected with `--session /absolute/path/device-session.json`.
 
 ### Read the first library page
 
@@ -92,6 +92,44 @@ The export records `pagination_method`, page metadata, continuation parameter na
 
 On HTTP/schema failure, a repeated page, unparsed source entries, a missing or ambiguous required continuation, or the default limit of 100 pages, acquired entries are retained in `library.partial.json` and the command returns a nonzero result. An empty prior source cannot hide a nonempty unparsed content array elsewhere in the response. An existing `library.json` is not overwritten by that partial attempt. The page limit can be set explicitly with `--max-pages`. Both export forms contain selected title metadata and sanitized response structure, not account/session credentials or opaque continuation values. Identical normalized entries are deduplicated; differing metadata for the same ID is preserved.
 
+### Diagnose a purchase hidden on Amazon
+
+Using the updated standalone helper on the Mac and the existing saved session:
+
+```bash
+python3 /tmp/prime-device-login.py library-visibility --match-title 'Die Farbe Lila' --match-title 'Star Wars'
+```
+
+From a checkout, the equivalent command is:
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_device_login.py library-visibility --match-title 'Die Farbe Lila' --match-title 'Star Wars'
+```
+
+The command reuses the saved device session, renews it when needed, reads the startup configuration, and follows the same complete library traversal as `library-all`. It requires no new login while that saved session can still be renewed. It issues library GET requests and observes their responses. It never follows a returned removal, hide, restore, playback or filter action, and it does not change the native catalog or maintain a local hidden-title list.
+
+`--match-title` selects models to describe in the report using a case-insensitive title substring. This includes editions such as “Die Farbe Lila (1985)” and “Die Farbe Lila (2023)” when returned. It does not filter the requests or stop after finding the first match. Repeat the option for another known title. The included “Star Wars” term captures matching entries for comparison even when the exact box-set bonus titles are unknown. It adds no requests beyond the same library traversal and does not assert which entries are bonuses or hidden purchases, or hide any Star Wars films.
+
+After a finished traversal, the separate report is saved with mode `0600` to:
+
+```text
+~/Library/Application Support/PrimeTVPOC/visibility-report.json
+```
+
+The report contains:
+
+- Initial `refineModel` and filter field names, readable labels, and returned `currentlyApplied`, `isSelected` or `selected` Boolean flags. It also examines `filters`/`refineCollection` and `categoryGroups`/`categories`, matching the structures read by the pinned Sandmann `getFilter` implementation.
+- Parameter **names** from nested filter and action structures. Parameter values, including `serviceToken` and `swiftId`, are excluded.
+- Matching source-model paths, safe title identifiers, title/content type when safely representable, model field names, and observed Boolean or short enumeration status fields. Unsafe scalar values are represented only by their type and an omission marker.
+- Action structures and whether the model contains a `removeAction` key. A present key may also hold `null`; its value type is recorded. Action presence is never interpreted as an already-hidden title.
+- The traversal result, stopping reason, counts and any unparsed source entries. A missing match means only that the selected title was not observed in the pages read.
+
+The report excludes credentials, cookies, device identity, URLs, opaque query values and complete response bodies. The visibility command also suppresses the general library error-message and pagination-value diagnostics; HTTP status and fixed error codes remain available. Up to 100 matching model observations and 80 initial filter labels are retained, with explicit capture-limit indicators. All library pages continue to be traversed within `--max-pages` even if those report limits are reached.
+
+A failed, incomplete or cancelled traversal writes `visibility-report.partial.json` and returns a nonzero exit status. It preserves any prior completed visibility report. `--output` can select another report filename; paths naming library exports, the session itself, links to the session, and existing unrelated files are refused before any requests. The existing library export is left intact.
+
+The user identified “Die Farbe Lila” as hidden on Amazon but still present in the native library. This is the comparison case for the diagnostic. No live visibility report has been collected here, and no response field or filter has yet been verified as Amazon's hidden-purchase state. A reported status value is an observation to compare against that known example. The existence of `removeAction` alone establishes no hidden-state contract.
+
 ## Interpret the result
 
 The useful observations are the actual HTTP status for each operation and, after success:
@@ -112,11 +150,11 @@ Library failures additionally report known JSON error fields and a bounded messa
 
 ## Relationship to the current native app
 
-Base project commit: `4829f03c313007b36ad9dbafa02e07c9bc80a858`, branch `feature/native-amazon-service-client`.
+The current `feature/native-device-library` branch implements device registration, renewal and the paginated library natively in Swift. The user confirmed registration, startup and the real purchase library on Apple TV. [Native implementation and device evidence](../../docs/Native-Prime-Device-Library.md)
 
-That commit implements the separate LWA profile flow and accepts an optional `AuthorizedPrimeVideoSession` provider; it does not implement this device registration. Its pushed auth probe also has no `--purchase-library` command. The experiment is not wired to that nonexistent command.
+This Python helper remains independently usable on the Mac. Its saved session file is separate from the native app's Keychain registration; neither is automatically copied into the other. The visibility diagnostic reuses the Mac session and does not change the app's catalog or stored preferences.
 
-Device registration, saved-session renewal and the 23-page purchase-library traversal are supported by successful user-run results. The next native change is to implement this measured device-session login and renewal flow in the Swift client, keep device identity and tokens together in its credential store, and connect the paginated library operation to the existing catalog. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
+The earlier `4829f03` handoff on `feature/native-amazon-service-client` implemented a separate LWA profile flow and an optional `AuthorizedPrimeVideoSession` provider. That is historical context, not a prerequisite for the working device registration. Device-service tokens are not passed through the LWA `profile:user_id` flow. Native film playback remains a separate integration step.
 
 ## Source and validation
 
@@ -147,6 +185,8 @@ Run the bounded offline checks:
 ```bash
 python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v
 ```
+
+The current helper has **35 passing offline checks**, including eight visibility-diagnostic cases. The new cases cover complete traversal and multiple editions, initial and category filter labels and selection flags, raw status observations without interpreting action presence, token/cookie/URL and nested-parameter exclusion, ordinary labels and report replacement, partial-result preservation, protected output destinations, existing-session renewal, and explicit capture limits. All responses are synthetic. These checks do not establish which live Amazon field controls purchase visibility.
 
 Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. Continuation cases exercise recursively nested server parameters, preservation of a supplied `startIndex`, the conditional model-index/`swiftId` fallback, `pageSize=20`, and exclusion of opaque parameter values from exports. Endpoint-routing cases cover a returned `apiPath` with a page type outside the local fallback table, replay of its query, same-host resolution, and absence of raw path/query values in exported diagnostics. Traversal cases distinguish a missing first-page continuation from a missing model after a server-directed page, and cover short nonempty pages, ambiguous models, repeated IDs, HTTP failure, page limits, parse gaps and preservation of an existing finished export during a partial attempt. These are local scripted checks without Amazon requests; they do not establish live success of the corrected continuation.
 
@@ -261,4 +301,4 @@ Code commit `b401a82e18cb318c607370ba3166a903a2a26447` completed the user-run `l
 
 The successful continuation used `pageType=yvl`, `paginationType=widgets` and no nonempty `apiPath`. Its model moved from `resource.titles[0].paginationModel` on the first page to `resource.paginationModel` afterward. All necessary continuation values came from each current response. [Full evidence, exact operation sequence and interpretation](evidence/2026-12-01-library-traversal.md).
 
-This documentation update records the measured result without changing executable code or introducing new protocol tests. The last code validation remains the 27 offline checks at the tested code commit.
+That documentation update recorded the measured traversal without changing executable code. At that point, validation comprised 27 offline checks. The current visibility-diagnostic update and its 35 checks are described above.

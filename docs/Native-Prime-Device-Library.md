@@ -2,6 +2,8 @@
 
 Stand: 1. Dezember 2026. Branch: `feature/native-device-library`.
 
+**Aktuelle Oberfläche:** maximal fünf Kacheln pro Reihe, dunkelblaue Grundfarben und englische Beschreibungen. Der Geräteclient ergänzt getrennte Ressourcenprüfungen für Film und Trailer; ein Film- oder Trailerstart ist damit noch nicht implementiert. [Umfang, Quellen und Prüfung](evidence/2026-12-01-blue-english-playback-probes.md)
+
 **Aktuelle Nachbesserung: Covercache v2 und zusätzliche Titeldetails.** Zwei öffentlich abrufbare Bilder aus dem Nutzerprotokoll sind beide Hochkantbilder im Verhältnis 3:4 und jeweils rund 5 MB groß. Die aktuelle Umsetzung verwendet passende kleinere Bildvarianten, zeigt das vollständige Bild ohne Beschnitt und lädt zusätzliche Metadaten erst beim Öffnen eines Titels. Für Codecommit `5786c3b` bestanden [98 Swift-Prüfungen, beide tvOS-Builds und zwei Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176). Der Test dieser Nachbesserung auf dem physischen Apple TV steht aus. [Messwerte und Umfang](evidence/2026-12-01-artwork-and-details.md)
 
 ## Umsetzung
@@ -20,6 +22,7 @@ Beim App-Start wird eine vorhandene Registrierung geladen und bei Bedarf erneuer
 | [PrimeDeviceClient.swift](../App/AmazonService/PrimeDeviceClient.swift) | Kontozustand, Sitzungserneuerung, Abbruch, autorisierte Bibliotheksanfragen |
 | [PrimeDeviceLibrary.swift](../App/AmazonService/PrimeDeviceLibrary.swift) | Initial- und Folgeseiten, Deduplizierung, Normalisierung |
 | [PrimeDeviceDetails.swift](../App/AmazonService/PrimeDeviceDetails.swift) | Titelbezogener Detailabruf mit Jahr, Laufzeit, Genre, Regie, Alter und gegebenenfalls IMDb-Wertung |
+| [PrimeDevicePlayback.swift](../App/AmazonService/PrimeDevicePlayback.swift) | Konkreter Ressourcenrequest nach ScriptGod für Feature oder Trailer und bereinigte Ergebnisdiagnose |
 | [AmazonAccountView.swift](../App/AmazonService/AmazonAccountView.swift) | Native Anmeldedaten- und Code-Eingabe |
 
 Der bisherige LWA-Client bleibt als getrennte Implementierung mit seinen bestehenden Tests erhalten. Der neue App-Einstieg verwendet `PrimeDeviceClient` direkt.
@@ -50,13 +53,23 @@ Der Bibliotheksparser übernimmt Jahre jetzt auch aus den belegten Feldern `publ
 
 Beim Öffnen einer Detailseite lädt [PrimeDeviceDetails.swift](../App/AmazonService/PrimeDeviceDetails.swift) über den aus ScriptGod bekannten Pfad `android/atf/v3.jstl` die Daten des ausgewählten Titels. Abgerufene Details bleiben für 15 Minuten innerhalb der aktuellen Sitzung im Speicher; sie werden nicht für die gesamte Bibliothek vorab geladen. Jahr, Laufzeit, Genre, Regie und Altersangabe erscheinen, soweit Amazon sie liefert. Eine IMDb-Wertung samt Bewertungszahl wird nur angezeigt, wenn diese Felder in der Amazon-Antwort enthalten sind. Es gibt dafür keinen zusätzlichen Drittanbieterabruf.
 
-Bibliotheks- und Detailrequests fordern Deutsch mit `osLocale=de_DE`, `uxLocale=de_DE` und `Accept-Language: de-DE,de;q=0.9` an. Das ist keine Garantie für die Sprache einer gelieferten Beschreibung. [LibrarySynopsis.swift](../App/Library/LibrarySynopsis.swift) bewertet deshalb vorhandene Texte lokal: Eine verlässlich als Deutsch erkannte Detailbeschreibung wird bevorzugt, andernfalls ein entsprechender Bibliothekstext. Fremdsprachige oder zu kurze, uneindeutige Texte bleiben über **Originalbeschreibung anzeigen** erreichbar und erscheinen nicht automatisch als englische Prosa. Es findet keine automatische Übersetzung und keine Änderung der Amazon-Kontosprache statt.
+Der Nutzer änderte die Sprachpräferenz nach dem Lesen der deutschen Texte ausdrücklich auf Englisch. Detailrequests verwenden jetzt `osLocale=en_US`, `uxLocale=en_US` und `Accept-Language: en-US,en;q=0.9`. Bibliotheksrequests bleiben auf `de_DE`, damit die vorhandenen deutschen Titelbezeichnungen erhalten bleiben; der Detailparser ersetzt den Bibliothekstitel nicht durch den lokalisierten Rückgabetitel. Beide Anfragen bleiben beim deutschen Diensthost und Marktplatz.
 
-Der bestehende Play-Button in `LibraryTitleView` wird erst mit einer angeschlossenen Wiedergabesitzung angezeigt. Diese Verbindung und der Basis-Prime-Katalog sind weiterhin offen; die Metadatenergänzung implementiert keinen Wiedergabe- oder Prime-Katalogzugriff.
+[LibrarySynopsis.swift](../App/Library/LibrarySynopsis.swift) bevorzugt einen verlässlich englischen Detailtext, andernfalls einen entsprechenden Bibliothekstext. Andere oder zu kurze, uneindeutige Originaltexte bleiben über **Originalbeschreibung anzeigen** erreichbar. Es findet keine automatische Übersetzung und keine Änderung der Amazon-Kontosprache statt. Eine englische Requestsprache garantiert nicht für jeden Titel einen englischen Antworttext.
+
+## Film und Trailer prüfen
+
+Der bestehende echte Play-Button in `LibraryTitleView` setzt eine angeschlossene Wiedergabesitzung voraus. Für die aktuelle Gerätebibliothek bietet die Detailansicht nun **Wiedergabe prüfen** an. **Trailer prüfen** erscheint bei Filmen und Staffeln, wenn Amazon `isTrailerAvailable: true` liefert. Fehlend, `false` und ein ungültiger Feldtyp bleiben unterscheidbar.
+
+Beide Aktionen rufen `POST /cdp/catalog/GetPlaybackResources` mit der vorhandenen Sitzung, der ausgewählten Titel-ID und dem jeweiligen `videoMaterialType` auf. Ein HTTP 401 kann einmal eine Token-Erneuerung auslösen. Abmeldung oder Titelwechsel verwerfen verspätete Ergebnisse. Ein Ressourcenrequest löst keinen Medien- oder Lizenzabruf aus. Die Diagnosezeile `prime_playback` zeigt Material, HTTP-Status, Ergebnis und erkennbares Manifestformat; private Medienadressen oder Tokenwerte werden nicht ausgegeben.
+
+Der nachgebaute ScriptGod-Request fordert DASH/CENC an. Ein erfolgreicher Ressourcenabruf bestätigt deshalb keinen abspielbaren FairPlay-Kontext. Die Verbindung zum Apple-Wiedergabepfad und der Basis-Prime-Katalog sind weiterhin offen. [Quellen und genaue Abgrenzung](evidence/2026-12-01-blue-english-playback-probes.md#film--und-trailerressourcen)
 
 ## In Amazon ausgeblendete Käufe
 
-Die Kaufbibliothek zeigt bislang auch Titel, die der Nutzer bereits in Amazons Oberfläche ausgeblendet hat. Die automatische Übernahme dieses Zustands ist noch offen. Der konkrete nächste Ansatz sind die von Amazon gelieferten Bibliotheksfilter und die Statusfelder eines bekanntermaßen ausgeblendeten Kaufs. Die Referenzclients belegen noch kein hierfür verwendbares Statusfeld; `removeAction` allein sagt nicht, ob ein Titel bereits ausgeblendet ist. [Befund und Quellen](evidence/2026-12-01-artwork-and-details.md#bereits-bei-amazon-ausgeblendete-käufe)
+Die Kaufbibliothek zeigt bislang auch Titel, die der Nutzer bereits in Amazons Oberfläche ausgeblendet hat. Als konkretes Beispiel nannte er **Die Farbe Lila**, außerdem noch nicht genauer bezeichnete Star-Wars-Bonusfilme aus einer gekauften Box. Diese Beispiele werden nicht als hartcodierte Ausschlussliste verwendet.
+
+Die automatische Übernahme des Amazon-Zustands ist noch offen. Der Diagnosebefehl `library-visibility --match-title "Die Farbe Lila"` liest mit der bestehenden Python-Sitzung die Bibliotheksfilter und die passenden Titelmodelle. Er verwendet die bereits geprüfte Pagination und speichert einen gesonderten bereinigten Bericht. Die Referenzclients belegen noch kein hierfür verwendbares Statusfeld; `removeAction` allein sagt nicht, ob ein Titel bereits ausgeblendet ist. Der Befehl führt keine Ausblend- oder Löschaktion aus. [Befehl und Bericht](../Tools/PrimeDeviceLogin/README.md) · [Bisheriger Quellenbefund](evidence/2026-12-01-artwork-and-details.md#bereits-bei-amazon-ausgeblendete-käufe)
 
 ## Nachweise und Grenzen
 
@@ -95,6 +108,10 @@ Der erste unsignierte Simulator-UI-Lauf zeigte die Anmeldefelder, aber einen abw
 Der [macOS-/tvOS-Lauf für Codecommit `5786c3b1537da58de9805b78a2be148d655c5f59`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176) bestand unter Xcode 26.6. Erfolgreich waren insgesamt 98 Swift-Prüfungen: 61 bestehende Prüfungen, 6 Authentifizierungs-, 6 Bibliotheks-, 9 Sitzungs-, 9 Covercache-, 4 Detail- und 3 Sprachprüfungen. Simulatorbuild und unsignierter Gerätebuild endeten mit `BUILD SUCCEEDED`. Die zwei bestehenden UI-Tests für die native Anmeldeansicht und die Fokuswiederherstellung nach Filmdetails endeten mit `Executed 2 tests, with 0 failures` und `TEST SUCCEEDED`.
 
 Der CI-Lauf verwendete isolierte Antworten und führte keinen Amazon-Kontologin oder authentifizierten Detailabruf aus. Auf dem physischen Apple TV stehen Coverhaltung, Detailabruf und Beschreibungsauswahl für diese Version noch aus.
+
+### Prüfung der Oberfläche, Sprache und Ressourcenchecks
+
+Codecommit `46eaf676c583a07401367537db22a050ec8e1188` bestand im [ersten macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46748988806) mit 106 Swift-Prüfungen sowie Simulator- und Gerätebuild. Der Navigationstest erforderte eine Korrektur seiner Prüfung der Kartenausrichtung; deren abschließender UI-Lauf steht noch aus. Die separat lokal ausgeführten Python-Prüfungen des Sichtbarkeitsdiagnosebefehls bestanden mit 35 von 35 Fällen. [Umfang und Ergebnisse](evidence/2026-12-01-blue-english-playback-probes.md#prüfung)
 
 ## Auf dem Entwicklungsmac öffnen
 
