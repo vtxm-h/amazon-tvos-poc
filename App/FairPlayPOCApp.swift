@@ -5,14 +5,52 @@ import SwiftUI
 @main
 @MainActor
 struct FairPlayPOCApp: App {
+    @State private var client: AmazonServiceClient
+    @State private var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>
+    @State private var accountStatus = AmazonAccountStatus.signedOut
+    @State private var showsAccount = false
+
+    init() {
+        let clientID = Bundle.main.object(forInfoDictionaryKey: "AmazonLWADeviceClientID") as? String
+        let client = AmazonServiceClient(clientID: clientID?.hasPrefix("$(") == true ? nil : clientID)
+        _client = State(initialValue: client)
+        _playbackSessions = State(initialValue: TitlePlaybackSession { request in
+            let context = try await client.playbackContext(for: request.title)
+            return .init(request: request, context: context)
+        })
+    }
+
     var body: some Scene {
         WindowGroup {
+            library
+                .sheet(isPresented: $showsAccount) {
+                    AmazonAccountView(client: client, status: accountStatus)
+                }
+                .task {
+                    for await status in await client.observations() {
+                        if status != .serviceAuthorized { playbackSessions.close() }
+                        accountStatus = status
+                    }
+                }
+                .task { await client.restore() }
+        }
+    }
+
+    @ViewBuilder
+    private var library: some View {
+        if accountStatus == .serviceAuthorized {
+            LibraryView(repository: client, primeSource: client,
+                        provider: AmazonMarket.provider, marketplace: AmazonMarket.germany.id,
+                        playbackSessions: playbackSessions, loadPrimeDetails: { try await client.details(for: $0) },
+                        accountAction: { showsAccount = true })
+        } else {
             LibraryView(
                 repository: LocalLibraryRepository(fileURL: Bundle.main.url(forResource: "DemoLibrary", withExtension: "json")),
                 primeSource: DemoPrimeCatalogSource(repository: LocalLibraryRepository(fileURL: Bundle.main.url(
                     forResource: "DemoPrimeLibrary", withExtension: "json"
                 ))),
-                provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace
+                provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace,
+                accountAction: { showsAccount = true }
             )
         }
     }

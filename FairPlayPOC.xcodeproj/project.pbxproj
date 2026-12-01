@@ -13,6 +13,10 @@
 		0000000000000000000000CB /* NativeVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000067 /* NativeVideoPlayer.swift */; };
 		0000000000000000000000CC /* PlaybackContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068 /* PlaybackContext.swift */; };
 		0000000000000000000000DB /* TitlePlaybackSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* TitlePlaybackSession.swift */; };
+		0000000000000000000000DF /* AmazonAccountView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007B /* AmazonAccountView.swift */; };
+		0000000000000000000000DE /* AmazonServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* AmazonServiceClient.swift */; };
+		0000000000000000000000DD /* AmazonCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000079 /* AmazonCredentialStore.swift */; };
+		0000000000000000000000DC /* LoginWithAmazon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000078 /* LoginWithAmazon.swift */; };
 		0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069 /* PlaybackDiagnostics.swift */; };
 		0000000000000000000000CE /* PlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A /* PlaybackUITests.swift */; };
 		0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B /* AmazonPlaybackContext.swift */; };
@@ -48,6 +52,10 @@
 		000000000000000000000067 /* NativeVideoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeVideoPlayer.swift; path = App/Playback/NativeVideoPlayer.swift; sourceTree = "<group>"; };
 		000000000000000000000068 /* PlaybackContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackContext.swift; path = App/Playback/PlaybackContext.swift; sourceTree = "<group>"; };
 		000000000000000000000077 /* TitlePlaybackSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TitlePlaybackSession.swift; path = App/Playback/TitlePlaybackSession.swift; sourceTree = "<group>"; };
+		00000000000000000000007B /* AmazonAccountView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AmazonAccountView.swift; path = App/AmazonService/AmazonAccountView.swift; sourceTree = "<group>"; };
+		00000000000000000000007A /* AmazonServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AmazonServiceClient.swift; path = App/AmazonService/AmazonServiceClient.swift; sourceTree = "<group>"; };
+		000000000000000000000079 /* AmazonCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AmazonCredentialStore.swift; path = App/AmazonService/AmazonCredentialStore.swift; sourceTree = "<group>"; };
+		000000000000000000000078 /* LoginWithAmazon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LoginWithAmazon.swift; path = App/AmazonService/LoginWithAmazon.swift; sourceTree = "<group>"; };
 		000000000000000000000069 /* PlaybackDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackDiagnostics.swift; path = App/Playback/PlaybackDiagnostics.swift; sourceTree = "<group>"; };
 		00000000000000000000006A /* PlaybackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackUITests.swift; path = Tests/PlaybackUITests.swift; sourceTree = "<group>"; };
 		00000000000000000000006B /* AmazonPlaybackContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AmazonPlaybackContext.swift; path = App/Playback/AmazonPlaybackContext.swift; sourceTree = "<group>"; };
@@ -84,6 +92,10 @@
 				000000000000000000000067 /* NativeVideoPlayer.swift */,
 				000000000000000000000068 /* PlaybackContext.swift */,
 				000000000000000000000077 /* TitlePlaybackSession.swift */,
+				00000000000000000000007B /* AmazonAccountView.swift */,
+				00000000000000000000007A /* AmazonServiceClient.swift */,
+				000000000000000000000079 /* AmazonCredentialStore.swift */,
+				000000000000000000000078 /* LoginWithAmazon.swift */,
 				000000000000000000000069 /* PlaybackDiagnostics.swift */,
 				00000000000000000000006A /* PlaybackUITests.swift */,
 				00000000000000000000006B /* AmazonPlaybackContext.swift */,
@@ -204,6 +216,10 @@
 				0000000000000000000000CB /* NativeVideoPlayer.swift in Sources */,
 				0000000000000000000000CC /* PlaybackContext.swift in Sources */,
 				0000000000000000000000DB /* TitlePlaybackSession.swift in Sources */,
+				0000000000000000000000DF /* AmazonAccountView.swift in Sources */,
+				0000000000000000000000DE /* AmazonServiceClient.swift in Sources */,
+				0000000000000000000000DD /* AmazonCredentialStore.swift in Sources */,
+				0000000000000000000000DC /* LoginWithAmazon.swift in Sources */,
 				0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */,
 				0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */,
 				0000000000000000000000D4 /* LibraryTitleView.swift in Sources */,
@@ -269,6 +285,7 @@
 				DEVELOPMENT_TEAM = S4Z5FH29J4;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/AmazonService/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "FairPlay POC";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				MARKETING_VERSION = 0.1.0;
@@ -287,6 +304,7 @@
 				DEVELOPMENT_TEAM = S4Z5FH29J4;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = App/AmazonService/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "FairPlay POC";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				MARKETING_VERSION = 0.1.0;

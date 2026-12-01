@@ -79,6 +79,15 @@ struct LibraryPoster: View {
                                 .frame(maxHeight: .infinity, alignment: .bottomLeading)
                                 .padding(width * 0.095)
                         }
+                        if let url = title.publicPosterURL {
+                            AsyncImage(url: url) { phase in
+                                if let image = phase.image {
+                                    image.resizable().scaledToFill()
+                                        .frame(width: width, height: height)
+                                        .clipped()
+                                }
+                            }
+                        }
                     }
                 }
             }

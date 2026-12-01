@@ -11,6 +11,8 @@ struct LibraryView: View {
     let repository: any LibraryRepository
     private let favoritesStore: PrimeFavoritesStore
     private let playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
+    private let loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)?
+    private let accountAction: (() -> Void)?
 
     private enum LoadState {
         case loading
@@ -20,7 +22,7 @@ struct LibraryView: View {
 
     private enum Focus: Hashable {
         case poster(LibraryRoute), tab(LibraryTab), sort, playbackTests, retry
-        case favorites, refresh, nextPage
+        case favorites, refresh, nextPage, account
     }
 
     private struct Tile: Identifiable {
@@ -50,10 +52,14 @@ struct LibraryView: View {
 
     init(repository: any LibraryRepository, primeSource: any PrimeCatalogSource, provider: LibraryID, marketplace: LibraryID,
          favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore(),
-         playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil) {
+         playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil,
+         loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)? = nil,
+         accountAction: (() -> Void)? = nil) {
         self.repository = repository
         self.favoritesStore = favoritesStore
         self.playbackSessions = playbackSessions
+        self.loadPrimeDetails = loadPrimeDetails
+        self.accountAction = accountAction
         _pager = StateObject(wrappedValue: PrimeCatalogPager(source: primeSource, provider: provider, marketplace: marketplace))
     }
 
@@ -96,7 +102,7 @@ struct LibraryView: View {
                 case let .prime(id, child):
                     if let selectedPrime, selectedPrime.id == id,
                        let title = child.flatMap({ selectedPrime.catalog[$0] }) ?? (child == nil ? selectedPrime.title : nil) {
-                        LibraryTitleView(title: title, catalog: selectedPrime.catalog,
+                        LibraryTitleView(title: title, catalog: selectedPrime.catalog, playbackSessions: playbackSessions,
                                          prime: primeDetails(selectedPrime, root: child == nil),
                                          childRoute: { .prime(id, child: $0) })
                     }
@@ -131,6 +137,12 @@ struct LibraryView: View {
             }
         }
         .task { await loadBookmarks() }
+        .task(id: selectedPrime?.id) {
+            guard let id = selectedPrime?.id, let loadPrimeDetails else { return }
+            if let detail = try? await loadPrimeDetails(id), !Task.isCancelled, selectedPrime?.id == id {
+                selectedPrime = detail
+            }
+        }
         .onChange(of: pager.pageRevision) {
             guard let kind = tab.primeKind, !bookmarks.isEmpty else { return }
             let updates = bookmarks.compactMap { pager.feed(kind)[$0.id].map(PrimeFavorite.init) }
@@ -147,7 +159,7 @@ struct LibraryView: View {
                 Text("Bibliothek")
                     .font(.system(size: 58, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Demobibliothek · Fiktive Titel")
+                Text(playbackSessions == nil ? "Demobibliothek · Fiktive Titel" : "Amazon.de · Kaufbibliothek")
                     .font(.system(size: 24, weight: .medium))
                     .foregroundStyle(LibraryStyle.muted)
                     .accessibilityIdentifier("library-source")
@@ -159,6 +171,14 @@ struct LibraryView: View {
             .buttonStyle(LibraryControlStyle(focused: focus == .playbackTests))
             .focused($focus, equals: .playbackTests)
             .accessibilityIdentifier("library-playback-tests")
+            if let accountAction {
+                Button(action: accountAction) {
+                    Label("Amazon-Konto", systemImage: "person.crop.circle")
+                }
+                .buttonStyle(LibraryControlStyle(focused: focus == .account))
+                .focused($focus, equals: .account)
+                .accessibilityIdentifier("library-amazon-account")
+            }
         }
         .focusSection()
     }

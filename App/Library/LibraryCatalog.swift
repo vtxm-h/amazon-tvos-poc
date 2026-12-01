@@ -30,7 +30,7 @@ struct LibraryID: Codable, Hashable, Comparable, Sendable {
 
 struct LibrarySource: Decodable, Equatable, Sendable {
     enum Kind: String, Decodable, Sendable {
-        case demonstration, localImport
+        case demonstration, localImport, amazonService
     }
 
     let kind: Kind
@@ -47,7 +47,7 @@ struct LibraryProviderID: Decodable, Hashable, Sendable {
     let marketplace: String
 }
 
-struct LibraryTitle: Decodable, Identifiable, Sendable {
+struct LibraryTitle: Decodable, Equatable, Identifiable, Sendable {
     enum Kind: String, Decodable, Hashable, Sendable {
         case movie, series, season, episode
     }
@@ -83,9 +83,10 @@ struct LibraryTitle: Decodable, Identifiable, Sendable {
     let number: Int?
     let entitlement: Entitlement
     let playbackAvailability: PlaybackAvailability
+    var publicPosterURL: URL? = nil
 }
 
-struct LibraryAcquisition: Decodable, Sendable {
+struct LibraryAcquisition: Decodable, Equatable, Sendable {
     enum Kind: String, Decodable, Sendable {
         case purchase
     }
@@ -263,6 +264,7 @@ struct LibraryCatalog: Sendable {
               title.releaseYear.map({ (1800...2200).contains($0) }) ?? true,
               title.durationMinutes.map({ (1...10_000).contains($0) }) ?? true,
               title.edition.map({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? true,
+              title.publicPosterURL.map({ source.kind == .amazonService && validPoster($0) }) ?? true,
               Set(identifiers).count == identifiers.count,
               identifiers.allSatisfy({ identifier in
                   LibraryID.isIdentifier(identifier.value) && LibraryID.isIdentifier(identifier.marketplace)
@@ -271,6 +273,13 @@ struct LibraryCatalog: Sendable {
               source.kind != .demonstration || title.entitlement == .unknown else {
             throw LibraryLoadError.invalidMetadata
         }
+    }
+
+    private static func validPoster(_ url: URL) -> Bool {
+        guard url.scheme == "https", let host = url.host?.lowercased(),
+              host == "media-amazon.com" || host.hasSuffix(".media-amazon.com") else { return false }
+        return url.user == nil && url.password == nil && url.port == nil
+            && url.query == nil && url.fragment == nil && url.path.count > 1
     }
 
     private static func isCalendarDate(_ value: String) -> Bool {

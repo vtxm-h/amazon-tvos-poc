@@ -110,7 +110,7 @@ enum AmazonContextChecks {
         }
     }
 
-    private static func fixture(
+    static func fixture(
         manifest: String = url, encodedCertificate: String = certificate, key: String = keyURI,
         selectedID: String? = "protected", error: String? = nil
     ) throws -> Data {

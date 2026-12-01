@@ -15,6 +15,7 @@ struct EngineProbe {
                 let amazonCount = try await AmazonContextChecks.run()
                 print("PASS \(amazonCount) Amazon-Adapterprüfungen mit isolierten Testdaten")
                 try await TitlePlaybackSessionChecks.run()
+                try await AmazonServiceClientChecks.run()
             } catch {
                 print("FAIL lokale Swift-Prüfung \((error as NSError).code)")
                 exit(1)

@@ -24,7 +24,7 @@ struct AmazonPlaybackSelection: Equatable, Sendable {
 // The resource response alone does not establish purchase entitlement or provenance.
 struct AmazonIssuedVOD: Sendable {
     enum Entitlement: Sendable {
-        case purchased, other, unknown
+        case purchased, includedWithPrime, rented, other, unknown
     }
 
     let selection: AmazonPlaybackSelection
@@ -68,7 +68,15 @@ enum AmazonContextError: Int, CustomNSError {
 
 struct AmazonPlaybackContextProvider: PlaybackContextProvider {
     let selection: AmazonPlaybackSelection
+    private let allowsPrimeOffers: Bool
     let acquire: @Sendable (AmazonPlaybackSelection) async throws -> AmazonIssuedVOD
+
+    init(selection: AmazonPlaybackSelection, allowsPrimeOffers: Bool = false,
+         acquire: @escaping @Sendable (AmazonPlaybackSelection) async throws -> AmazonIssuedVOD) {
+        self.selection = selection
+        self.allowsPrimeOffers = allowsPrimeOffers
+        self.acquire = acquire
+    }
 
     func playbackContext() async throws -> PlaybackContext {
         do {
@@ -76,7 +84,8 @@ struct AmazonPlaybackContextProvider: PlaybackContextProvider {
             let issued = try await acquire(selection)
             try Task.checkCancellation()
             guard issued.selection == selection else { throw AmazonContextError.selectionMismatch }
-            guard issued.entitlement == .purchased else { throw AmazonContextError.purchaseNotConfirmed }
+            let eligibleOffer = allowsPrimeOffers && (issued.entitlement == .includedWithPrime || issued.entitlement == .rented)
+            guard issued.entitlement == .purchased || eligibleOffer else { throw AmazonContextError.purchaseNotConfirmed }
             guard issued.isFeature else { throw AmazonContextError.featureNotConfirmed }
             if let expiry = issued.expiresAt, expiry <= Date.now { throw AmazonContextError.expired }
             let media = try AmazonVODResources.parse(issued.resources)

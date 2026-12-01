@@ -81,6 +81,24 @@ final class LibraryUITests: XCTestCase {
     }
 
     @MainActor
+    func testUnconfiguredAmazonAccountShowsMissingDeviceClient() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["library-poster-film-gezeiten"].waitForExistence(timeout: 10))
+        let account = app.buttons["library-amazon-account"]
+        let tests = app.buttons["library-playback-tests"]
+        let remote = XCUIRemote.shared
+        for _ in 0..<4 where !account.hasFocus && !tests.hasFocus { remote.press(.up) }
+        if tests.hasFocus { remote.press(.right) }
+        XCTAssertTrue(hasFocus(account))
+        remote.press(.select)
+        let status = app.staticTexts["amazon-account-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertTrue(status.label.contains("Login-with-Amazon-Gerätekennung"))
+        XCTAssertFalse(app.buttons["Mit Amazon anmelden"].exists)
+    }
+
+    @MainActor
     func testPrimeSeriesTabAndDetails() {
         continueAfterFailure = false
         let app = XCUIApplication()

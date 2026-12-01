@@ -16,6 +16,66 @@ protocol LibraryRepository: Sendable {
     func load() async throws -> LibraryCatalog
 }
 
+struct PagedPurchaseLibraryRepository: LibraryRepository {
+    enum Failure: Error, Equatable {
+        case incompleteResult
+        case invalidContinuation
+    }
+
+    struct Page: Sendable {
+        enum Continuation: Sendable {
+            case next(String)
+            case complete
+            case incomplete
+        }
+
+        let titles: [LibraryTitle]
+        let purchases: [LibraryAcquisition]
+        let continuation: Continuation
+    }
+
+    let source: LibrarySource
+    // The supplier binds the whole traversal to one authorized account and marketplace.
+    let loadPage: @Sendable (String?) async throws -> Page
+
+    func load() async throws -> LibraryCatalog {
+        var cursor: String?
+        var visited: Set<String> = []
+        var titles: [LibraryID: LibraryTitle] = [:]
+        var purchases: [LibraryID: LibraryAcquisition] = [:]
+
+        for _ in 0..<1_000 {
+            try Task.checkCancellation()
+            let page = try await loadPage(cursor)
+            try Task.checkCancellation()
+
+            for title in page.titles {
+                if let previous = titles[title.id], previous != title { throw LibraryLoadError.duplicateTitle }
+                titles[title.id] = title
+            }
+            for purchase in page.purchases {
+                if let previous = purchases[purchase.id], previous != purchase { throw LibraryLoadError.duplicateAcquisition }
+                purchases[purchase.id] = purchase
+            }
+
+            switch page.continuation {
+            case let .next(next):
+                guard !next.isEmpty, visited.insert(next).inserted else { throw Failure.invalidContinuation }
+                cursor = next
+            case .complete:
+                return try LibraryCatalog(
+                    source: source,
+                    titles: titles.values.sorted { $0.id < $1.id },
+                    acquisitions: purchases.values.sorted { $0.id < $1.id }
+                )
+            case .incomplete:
+                throw Failure.incompleteResult
+            }
+        }
+        throw Failure.incompleteResult
+    }
+}
+
 struct LocalLibraryRepository: LibraryRepository {
     let fileURL: URL?
 

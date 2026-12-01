@@ -46,7 +46,7 @@ struct LibraryTitleView: View {
                 HStack(alignment: .top, spacing: 54) {
                     VStack(spacing: 10) {
                         LibraryPoster(title: title)
-                        if title.poster == nil {
+                        if title.poster == nil && title.publicPosterURL == nil {
                             Text("Kein Poster hinterlegt")
                                 .font(.system(size: 21))
                                 .foregroundStyle(LibraryStyle.muted)
@@ -72,7 +72,7 @@ struct LibraryTitleView: View {
 
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(catalog.source.kind == .demonstration ? "Fiktiver Titel · Demobibliothek" : "Lokaler Import")
+            Text(sourceLabel)
                 .font(.system(size: 25, weight: .medium))
                 .foregroundStyle(LibraryStyle.accent)
             Text(title.title)
@@ -101,7 +101,7 @@ struct LibraryTitleView: View {
                 } else if purchases.isEmpty {
                     Text("Kein Kauf für diesen Eintrag hinterlegt.")
                 } else {
-                    let label = catalog.source.kind == .demonstration ? "Simulierter Kauf" : "Kaufhistorie aus lokalem Import"
+                    let label = purchaseLabel
                     ForEach(purchases, id: \.id) { purchase in
                         Text("\(label) · \(purchase.date ?? "Datum unbekannt")")
                     }
@@ -139,11 +139,27 @@ struct LibraryTitleView: View {
         .frame(maxWidth: 1060, alignment: .leading)
     }
 
+    private var purchaseLabel: String {
+        switch catalog.source.kind {
+        case .demonstration: return "Simulierter Kauf"
+        case .localImport: return "Kaufhistorie aus lokalem Import"
+        case .amazonService: return "Kaufhistorie"
+        }
+    }
+
+    private var sourceLabel: String {
+        switch catalog.source.kind {
+        case .demonstration: return "Fiktiver Titel · Demobibliothek"
+        case .localImport: return "Lokaler Import"
+        case .amazonService: return "Amazon.de"
+        }
+    }
+
     private func playbackFailure(_ issue: PlaybackIssue) -> String {
         if issue.timedOut { return "Zeitlimit beim Wiedergabestart erreicht." }
         switch issue.stage {
         case .amazonAccount: return "Prime-Video-Zugriff für diese App fehlt."
-        case .amazonPurchase: return "Der Kauf konnte für die Wiedergabe nicht bestätigt werden."
+        case .amazonPurchase: return "Die Wiedergabeberechtigung konnte nicht bestätigt werden."
         case .context: return "Für diesen Titel ist kein Wiedergabekontext verfügbar."
         case .license, .ckc: return "Die FairPlay-Lizenz konnte nicht verarbeitet werden."
         default: return "Die Wiedergabe konnte nicht gestartet werden."
