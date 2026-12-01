@@ -1,0 +1,44 @@
+name: Native device library
+
+on:
+  push:
+    branches: [feature/native-device-library]
+    paths:
+      - 'App/**'
+      - 'Tests/**'
+      - 'Scripts/**'
+      - 'FairPlayPOC.xcodeproj/**'
+      - '.github/workflows/native-device-library.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-device-library-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift-and-tvos:
+    runs-on: macos-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: Offline Swift checks
+        run: bash Scripts/check-local.sh unit
+      - name: tvOS simulator build
+        run: >-
+          xcodebuild -project FairPlayPOC.xcodeproj -scheme FairPlayPOC
+          -sdk appletvsimulator -destination 'generic/platform=tvOS Simulator'
+          -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Native account and library UI smoke checks
+        shell: bash
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in d["devices"].items() if "tvOS" in k for v in vs if v["isAvailable"]))')
+          xcodebuild -project FairPlayPOC.xcodeproj -scheme FairPlayPOC \
+            -destination "platform=tvOS Simulator,id=$DEVICE_ID" \
+            -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO \
+            -only-testing:FairPlayPOCUITests/LibraryUITests/testAmazonAccountOffersNativeCredentialForm \
+            -only-testing:FairPlayPOCUITests/LibraryUITests/testMovieGridRestoresFocusAfterBack test

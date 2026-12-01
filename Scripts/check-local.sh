@@ -19,4 +19,6 @@ if [[ ${1:-unit} == unit ]]; then
         App/Library/{LibraryCatalog,LibraryRepository}.swift App/Library/Prime/*.swift \
         Tests/PrimeLibraryChecks.swift -o .build/prime-library-checks
     .build/prime-library-checks
+    bash Scripts/check-prime-device-client.sh
 fi
+

@@ -84,6 +84,11 @@ struct LibraryTitle: Decodable, Equatable, Identifiable, Sendable {
     let entitlement: Entitlement
     let playbackAvailability: PlaybackAvailability
     var publicPosterURL: URL? = nil
+    // Membership returned by Amazon's customer-library endpoint is distinct
+    // from a purchase receipt, subscription entitlement or playback license.
+    var inCustomerLibrary: Bool? = nil
+    var amazonCatalogID: String? = nil
+    var amazonIdentifiers: [String: String]? = nil
 }
 
 struct LibraryAcquisition: Decodable, Equatable, Sendable {
@@ -146,6 +151,15 @@ struct LibraryCatalog: Sendable {
         var children: [LibraryID: [LibraryTitle]] = [:]
         var installments: Set<Installment> = []
         for title in titles {
+            // The live library returns purchased season cards without their
+            // parent series. Keep those cards without inventing a series or a
+            // season number. Local imports retain the original strict schema.
+            if source.kind == .amazonService, title.kind == .season, title.parentID == nil {
+                guard title.number.map({ (0...9_999).contains($0) }) ?? true else {
+                    throw LibraryLoadError.invalidRelationship
+                }
+                continue
+            }
             let parentKind: LibraryTitle.Kind
             switch title.kind {
             case .movie, .series:
@@ -206,11 +220,12 @@ struct LibraryCatalog: Sendable {
     func browse(filter: LibraryFilter, sort: LibrarySort, purchasedOnly: Bool = false) -> [LibraryTitle] {
         let locale = Locale(identifier: "de_DE")
         return titles.filter { title in
-            if purchasedOnly && !hasPurchaseEvidence(for: title) { return false }
+            if purchasedOnly && !belongsToCustomerLibrary(title) { return false }
+            let standaloneSeason = source.kind == .amazonService && title.kind == .season && title.parentID == nil
             switch filter {
-            case .all: return title.kind == .movie || title.kind == .series
+            case .all: return title.kind == .movie || title.kind == .series || standaloneSeason
             case .movies: return title.kind == .movie
-            case .series: return title.kind == .series
+            case .series: return title.kind == .series || standaloneSeason
             }
         }.sorted { first, second in
             if sort == .year, first.releaseYear != second.releaseYear {
@@ -228,11 +243,12 @@ struct LibraryCatalog: Sendable {
         }
     }
 
-    private func hasPurchaseEvidence(for title: LibraryTitle) -> Bool {
+    private func belongsToCustomerLibrary(_ title: LibraryTitle) -> Bool {
+        if source.kind == .amazonService && title.inCustomerLibrary == true { return true }
         if !purchases(for: title.id).isEmpty { return true }
         guard title.kind == .series else { return false }
         return children(of: title.id).contains { season in
-            !purchases(for: season.id).isEmpty || children(of: season.id).contains { !purchases(for: $0.id).isEmpty }
+            belongsToCustomerLibrary(season) || children(of: season.id).contains { belongsToCustomerLibrary($0) }
         }
     }
 
@@ -265,6 +281,13 @@ struct LibraryCatalog: Sendable {
               title.durationMinutes.map({ (1...10_000).contains($0) }) ?? true,
               title.edition.map({ !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) ?? true,
               title.publicPosterURL.map({ source.kind == .amazonService && validPoster($0) }) ?? true,
+              title.inCustomerLibrary == nil || source.kind == .amazonService,
+              title.amazonCatalogID.map({ source.kind == .amazonService && validAmazonID($0) }) ?? true,
+              title.amazonIdentifiers.map({ values in
+                  source.kind == .amazonService && values.allSatisfy {
+                      !$0.key.isEmpty && validAmazonID($0.value)
+                  }
+              }) ?? true,
               Set(identifiers).count == identifiers.count,
               identifiers.allSatisfy({ identifier in
                   LibraryID.isIdentifier(identifier.value) && LibraryID.isIdentifier(identifier.marketplace)
@@ -273,6 +296,10 @@ struct LibraryCatalog: Sendable {
               source.kind != .demonstration || title.entitlement == .unknown else {
             throw LibraryLoadError.invalidMetadata
         }
+    }
+
+    private static func validAmazonID(_ value: String) -> Bool {
+        (1...2_048).contains(value.utf8.count) && !value.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
     private static func validPoster(_ url: URL) -> Bool {
@@ -292,3 +319,4 @@ struct LibraryCatalog: Sendable {
         return date.isValidDate(in: Calendar(identifier: .gregorian))
     }
 }
+

@@ -13,11 +13,14 @@ struct LibraryView: View {
     private let playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
     private let loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)?
     private let accountAction: (() -> Void)?
+    private let repositoryLabel: String
+    private let primeUnavailableMessage: String?
+    private let loadFailureMessage: String?
 
     private enum LoadState {
         case loading
         case ready(LibraryCatalog)
-        case failed(LibraryLoadError)
+        case failed(String)
     }
 
     private enum Focus: Hashable {
@@ -54,12 +57,18 @@ struct LibraryView: View {
          favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore(),
          playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil,
          loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)? = nil,
+         repositoryLabel: String = "Demobibliothek · Fiktive Titel",
+         primeUnavailableMessage: String? = nil,
+         loadFailureMessage: String? = nil,
          accountAction: (() -> Void)? = nil) {
         self.repository = repository
         self.favoritesStore = favoritesStore
         self.playbackSessions = playbackSessions
         self.loadPrimeDetails = loadPrimeDetails
         self.accountAction = accountAction
+        self.repositoryLabel = repositoryLabel
+        self.primeUnavailableMessage = primeUnavailableMessage
+        self.loadFailureMessage = loadFailureMessage
         _pager = StateObject(wrappedValue: PrimeCatalogPager(source: primeSource, provider: provider, marketplace: marketplace))
     }
 
@@ -72,7 +81,14 @@ struct LibraryView: View {
                     header
                     tabs.focusSection()
                     if let kind = tab.primeKind {
-                        library(primeTiles(kind), columns: columns)
+                        if let primeUnavailableMessage {
+                            ContentUnavailableView("Prime-Katalog", systemImage: "rectangle.stack",
+                                                   description: Text(primeUnavailableMessage))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .accessibilityIdentifier("library-prime-unavailable")
+                        } else {
+                            library(primeTiles(kind), columns: columns)
+                        }
                     } else {
                         switch state {
                         case .loading:
@@ -133,7 +149,7 @@ struct LibraryView: View {
             } catch is CancellationError {
                 return
             } catch {
-                state = .failed(error as? LibraryLoadError ?? .fileUnavailable)
+                state = .failed(loadErrorMessage(error))
             }
         }
         .task { await loadBookmarks() }
@@ -159,7 +175,7 @@ struct LibraryView: View {
                 Text("Bibliothek")
                     .font(.system(size: 58, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(playbackSessions == nil ? "Demobibliothek · Fiktive Titel" : "Amazon.de · Kaufbibliothek")
+                Text(repositoryLabel)
                     .font(.system(size: 24, weight: .medium))
                     .foregroundStyle(LibraryStyle.muted)
                     .accessibilityIdentifier("library-source")
@@ -189,7 +205,7 @@ struct LibraryView: View {
                 Button(option.label) {
                     tab = option
                     if case let .ready(catalog) = state { updatePurchased(catalog) }
-                    pager.select(option.primeKind)
+                    pager.select(primeUnavailableMessage == nil ? option.primeKind : nil)
                 }
                 .buttonStyle(LibraryControlStyle(focused: focus == .tab(option), selected: tab == option))
                 .focused($focus, equals: .tab(option))
@@ -197,7 +213,7 @@ struct LibraryView: View {
                 .accessibilityIdentifier("library-tab-\(option.rawValue)")
             }
             Spacer()
-            if let kind = tab.primeKind {
+            if let kind = tab.primeKind, primeUnavailableMessage == nil {
                 Button {
                     if !favoriteTabs.insert(kind).inserted { favoriteTabs.remove(kind) }
                 } label: {
@@ -215,7 +231,13 @@ struct LibraryView: View {
                 .focused($focus, equals: .refresh)
                 .accessibilityIdentifier(needsRetry ? "library-prime-retry" : "library-prime-refresh")
             } else if case let .ready(catalog) = state {
-                sortMenu(catalog)
+                if tab.primeKind == nil {
+                    sortMenu(catalog)
+                    Button("Aktualisieren") { retry += 1 }
+                        .buttonStyle(LibraryControlStyle(focused: focus == .refresh))
+                        .focused($focus, equals: .refresh)
+                        .accessibilityIdentifier("library-purchases-refresh")
+                }
             }
         }
     }
@@ -422,10 +444,28 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func failure(_ error: LibraryLoadError) -> some View {
+    private func loadErrorMessage(_ error: any Error) -> String {
+        if let error = error as? PrimeDeviceError {
+            switch error {
+            case .sessionExpired, .loginRejected:
+                return "Die Amazon-Sitzung ist nicht mehr gültig. Öffne Amazon-Konto und melde dich erneut an."
+            case .credentialStorage:
+                return "Die Amazon-Sitzung konnte im Schlüsselbund nicht verarbeitet werden."
+            case .partialLibrary, .invalidContinuation, .invalidResponse:
+                return "Die Amazon-Bibliothek konnte nicht vollständig gelesen werden. Bitte erneut laden."
+            case .unsupportedMarketplace:
+                return "Die Bibliothek dieses Kontos ist nicht dem deutschen Prime-Video-Marktplatz zugeordnet."
+            default:
+                return "Die Amazon-Bibliothek ist zurzeit nicht erreichbar. Bitte erneut laden."
+            }
+        }
+        return loadFailureMessage ?? (error as? LibraryLoadError)?.message ?? "Die Bibliothek konnte nicht geladen werden."
+    }
+
+    private func failure(_ message: String) -> some View {
         VStack(spacing: 24) {
             ContentUnavailableView("Bibliothek konnte nicht geladen werden", systemImage: "exclamationmark.triangle",
-                                   description: Text(error.message))
+                                   description: Text(message))
             Button("Erneut laden") { retry += 1 }
                 .buttonStyle(LibraryControlStyle(focused: focus == .retry))
                 .focused($focus, equals: .retry)
@@ -467,3 +507,4 @@ private extension LibraryLoadError {
         }
     }
 }
+

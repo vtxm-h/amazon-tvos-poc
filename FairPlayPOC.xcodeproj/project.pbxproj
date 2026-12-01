@@ -31,6 +31,11 @@
 		0000000000000000000000D8 /* DemoPrimeCatalogSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000074 /* DemoPrimeCatalogSource.swift */; };
 		0000000000000000000000D9 /* PrimeFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* PrimeFavorites.swift */; };
 		0000000000000000000000DA /* DemoPrimeLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000076 /* DemoPrimeLibrary.json */; };
+		0000000000000000000000E0 /* PrimeDeviceProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007C /* PrimeDeviceProtocol.swift */; };
+		0000000000000000000000E1 /* PrimeDeviceAuthentication.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007D /* PrimeDeviceAuthentication.swift */; };
+		0000000000000000000000E2 /* PrimeDeviceCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007E /* PrimeDeviceCredentialStore.swift */; };
+		0000000000000000000000E3 /* PrimeDeviceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007F /* PrimeDeviceClient.swift */; };
+		0000000000000000000000E4 /* PrimeDeviceLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000080 /* PrimeDeviceLibrary.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -70,6 +75,11 @@
 		000000000000000000000074 /* DemoPrimeCatalogSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DemoPrimeCatalogSource.swift; path = App/Library/Prime/DemoPrimeCatalogSource.swift; sourceTree = "<group>"; };
 		000000000000000000000075 /* PrimeFavorites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrimeFavorites.swift; path = App/Library/Prime/PrimeFavorites.swift; sourceTree = "<group>"; };
 		000000000000000000000076 /* DemoPrimeLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoPrimeLibrary.json; path = App/Library/Resources/DemoPrimeLibrary.json; sourceTree = "<group>"; };
+		00000000000000000000007C /* PrimeDeviceProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AmazonService/PrimeDeviceProtocol.swift; sourceTree = "<group>"; };
+		00000000000000000000007D /* PrimeDeviceAuthentication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AmazonService/PrimeDeviceAuthentication.swift; sourceTree = "<group>"; };
+		00000000000000000000007E /* PrimeDeviceCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AmazonService/PrimeDeviceCredentialStore.swift; sourceTree = "<group>"; };
+		00000000000000000000007F /* PrimeDeviceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AmazonService/PrimeDeviceClient.swift; sourceTree = "<group>"; };
+		000000000000000000000080 /* PrimeDeviceLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/AmazonService/PrimeDeviceLibrary.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -93,6 +103,11 @@
 				000000000000000000000068 /* PlaybackContext.swift */,
 				000000000000000000000077 /* TitlePlaybackSession.swift */,
 				00000000000000000000007B /* AmazonAccountView.swift */,
+				000000000000000000000080 /* PrimeDeviceLibrary.swift */,
+				00000000000000000000007F /* PrimeDeviceClient.swift */,
+				00000000000000000000007E /* PrimeDeviceCredentialStore.swift */,
+				00000000000000000000007D /* PrimeDeviceAuthentication.swift */,
+				00000000000000000000007C /* PrimeDeviceProtocol.swift */,
 				00000000000000000000007A /* AmazonServiceClient.swift */,
 				000000000000000000000079 /* AmazonCredentialStore.swift */,
 				000000000000000000000078 /* LoginWithAmazon.swift */,
@@ -217,6 +232,11 @@
 				0000000000000000000000CC /* PlaybackContext.swift in Sources */,
 				0000000000000000000000DB /* TitlePlaybackSession.swift in Sources */,
 				0000000000000000000000DF /* AmazonAccountView.swift in Sources */,
+				0000000000000000000000E4 /* PrimeDeviceLibrary.swift in Sources */,
+				0000000000000000000000E3 /* PrimeDeviceClient.swift in Sources */,
+				0000000000000000000000E2 /* PrimeDeviceCredentialStore.swift in Sources */,
+				0000000000000000000000E1 /* PrimeDeviceAuthentication.swift in Sources */,
+				0000000000000000000000E0 /* PrimeDeviceProtocol.swift in Sources */,
 				0000000000000000000000DE /* AmazonServiceClient.swift in Sources */,
 				0000000000000000000000DD /* AmazonCredentialStore.swift in Sources */,
 				0000000000000000000000DC /* LoginWithAmazon.swift in Sources */,
@@ -373,3 +393,4 @@
 	};
 	rootObject = 000000000000000000000001 /* Project object */;
 }
+

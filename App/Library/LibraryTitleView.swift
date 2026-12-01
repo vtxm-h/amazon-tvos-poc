@@ -98,6 +98,9 @@ struct LibraryTitleView: View {
                 if let prime {
                     Text(prime.availability.label)
                         .accessibilityIdentifier("library-prime-availability")
+                } else if catalog.source.kind == .amazonService && title.inCustomerLibrary == true {
+                    Text("In deiner Amazon-Bibliothek")
+                        .accessibilityIdentifier("library-customer-membership")
                 } else if purchases.isEmpty {
                     Text("Kein Kauf für diesen Eintrag hinterlegt.")
                 } else {
@@ -106,8 +109,10 @@ struct LibraryTitleView: View {
                         Text("\(label) · \(purchase.date ?? "Datum unbekannt")")
                     }
                 }
-                Text(title.entitlement.label)
-                    .accessibilityIdentifier("library-entitlement")
+                if catalog.source.kind != .amazonService || title.inCustomerLibrary != true {
+                    Text(title.entitlement.label)
+                        .accessibilityIdentifier("library-entitlement")
+                }
                 if let playbackSessions, let selection = catalog.playbackSelection(for: title.id) {
                     Button {
                         let provider = playbackSessions.select(selection)
@@ -175,7 +180,10 @@ struct LibraryTitleView: View {
                     .font(.system(size: 35, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 if children.isEmpty {
-                    Text("Keine Einträge hinterlegt.")
+                    Text(catalog.source.kind == .amazonService && title.inCustomerLibrary == true
+                         ? (title.kind == .series ? "Die Staffeln dieser Serie wurden noch nicht geladen."
+                            : "Die Folgen dieser Staffel wurden noch nicht geladen.")
+                         : "Keine Einträge hinterlegt.")
                         .foregroundStyle(LibraryStyle.muted)
                 }
                 ForEach(children) { child in
@@ -241,3 +249,4 @@ private extension LibraryTitle.Entitlement {
         }
     }
 }
+

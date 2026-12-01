@@ -81,7 +81,7 @@ final class LibraryUITests: XCTestCase {
     }
 
     @MainActor
-    func testUnconfiguredAmazonAccountShowsMissingDeviceClient() {
+    func testAmazonAccountOffersNativeCredentialForm() {
         let app = XCUIApplication()
         app.launch()
         XCTAssertTrue(app.buttons["library-poster-film-gezeiten"].waitForExistence(timeout: 10))
@@ -94,8 +94,13 @@ final class LibraryUITests: XCTestCase {
         remote.press(.select)
         let status = app.staticTexts["amazon-account-status"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(status.label.contains("Login-with-Amazon-Gerätekennung"))
-        XCTAssertFalse(app.buttons["Mit Amazon anmelden"].exists)
+        XCTAssertTrue(status.label.contains("Du bist abgemeldet"))
+        XCTAssertTrue(app.descendants(matching: .any)["amazon-email"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["amazon-password"].firstMatch.exists)
+        let signIn = app.buttons["amazon-sign-in"]
+        XCTAssertTrue(signIn.exists)
+        XCTAssertFalse(signIn.isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["amazon-verification-code"].firstMatch.exists)
     }
 
     @MainActor
@@ -336,3 +341,4 @@ private func hasFocus(_ element: XCUIElement) -> Bool {
     let match = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in element.hasFocus }, object: nil)
     return XCTWaiter.wait(for: [match], timeout: 3) == .completed
 }
+

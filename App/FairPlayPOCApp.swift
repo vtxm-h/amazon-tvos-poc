@@ -5,19 +5,12 @@ import SwiftUI
 @main
 @MainActor
 struct FairPlayPOCApp: App {
-    @State private var client: AmazonServiceClient
-    @State private var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>
-    @State private var accountStatus = AmazonAccountStatus.signedOut
+    @State private var client: PrimeDeviceClient
+    @State private var accountStatus = PrimeDeviceAccountStatus.signedOut
     @State private var showsAccount = false
 
     init() {
-        let clientID = Bundle.main.object(forInfoDictionaryKey: "AmazonLWADeviceClientID") as? String
-        let client = AmazonServiceClient(clientID: clientID?.hasPrefix("$(") == true ? nil : clientID)
-        _client = State(initialValue: client)
-        _playbackSessions = State(initialValue: TitlePlaybackSession { request in
-            let context = try await client.playbackContext(for: request.title)
-            return .init(request: request, context: context)
-        })
+        _client = State(initialValue: PrimeDeviceClient.live())
     }
 
     var body: some Scene {
@@ -28,7 +21,6 @@ struct FairPlayPOCApp: App {
                 }
                 .task {
                     for await status in await client.observations() {
-                        if status != .serviceAuthorized { playbackSessions.close() }
                         accountStatus = status
                     }
                 }
@@ -38,11 +30,23 @@ struct FairPlayPOCApp: App {
 
     @ViewBuilder
     private var library: some View {
-        if accountStatus == .serviceAuthorized {
-            LibraryView(repository: client, primeSource: client,
-                        provider: AmazonMarket.provider, marketplace: AmazonMarket.germany.id,
-                        playbackSessions: playbackSessions, loadPrimeDetails: { try await client.details(for: $0) },
-                        accountAction: { showsAccount = true })
+        if accountStatus == .signedIn {
+            LibraryView(
+                repository: client,
+                primeSource: UnavailablePrimeDeviceCatalog(),
+                provider: AmazonMarket.provider,
+                marketplace: AmazonMarket.germany.id,
+                repositoryLabel: "Amazon.de · Kaufbibliothek",
+                primeUnavailableMessage: "Der Prime-Katalog ist noch nicht angebunden. Deine gekauften Filme und Staffeln findest du unter Filme und Serien.",
+                loadFailureMessage: "Die Amazon-Bibliothek konnte nicht vollständig geladen werden. Bitte erneut versuchen.",
+                accountAction: { showsAccount = true }
+            )
+            .id("amazon-device-library")
+        } else if accountStatus == .restoring {
+            ProgressView("Amazon-Sitzung wird wiederhergestellt …")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .libraryBackdrop()
+                .accessibilityIdentifier("amazon-session-restore")
         } else {
             LibraryView(
                 repository: LocalLibraryRepository(fileURL: Bundle.main.url(forResource: "DemoLibrary", withExtension: "json")),
@@ -52,7 +56,14 @@ struct FairPlayPOCApp: App {
                 provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace,
                 accountAction: { showsAccount = true }
             )
+            .id("demonstration-library")
         }
+    }
+}
+
+private struct UnavailablePrimeDeviceCatalog: PrimeCatalogSource {
+    func page(for query: PrimeCatalogQuery, after cursor: PrimeCursor?, refreshing: Bool) async throws -> PrimeCatalogPage {
+        throw PrimePageFailure.temporarilyUnavailable
     }
 }
 
@@ -230,3 +241,4 @@ private final class PlayerHostController: UIViewController {
         didAppear()
     }
 }
+
