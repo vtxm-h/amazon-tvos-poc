@@ -15,7 +15,8 @@ final class LibraryUITests: XCTestCase {
         let startOfSecondRow = app.buttons["library-poster-film-kiesspur"]
         XCTAssertTrue(endOfFirstRow.exists)
         XCTAssertFalse(app.buttons["library-poster-film-gegend"].exists)
-        XCTAssertEqual(first.frame.midY, endOfFirstRow.frame.midY, accuracy: 20)
+        // Grid items align at the top; their accessible heights can differ.
+        XCTAssertEqual(first.frame.minY, endOfFirstRow.frame.minY, accuracy: 20)
         XCTAssertGreaterThan(startOfSecondRow.frame.minY, first.frame.midY)
         XCUIRemote.shared.press(.down)
         XCTAssertTrue(hasFocus(startOfSecondRow))
