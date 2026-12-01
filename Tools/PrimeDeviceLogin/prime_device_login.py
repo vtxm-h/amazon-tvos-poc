@@ -44,6 +44,10 @@ MARKETPLACE_DE = "A1PA6795UKMFR9"
 STARTUP_URL = "https://atv-ps.amazon.com/cdp/usage/v3/GetAppStartupConfig"
 LIBRARY_BASE = "https://atv-ps-eu.amazon.de/cdp/mobile/getDataByTransform/v1/dv-android/library/"
 LIBRARY_PAGE_SIZE = 20
+CATALOG_TRANSFORM_PREFIXES = (
+    "/cdp/mobile/getDataByTransform/v1/",
+    "/cdp/switchblade/android/getDataByJvmTransform/v1/",
+)
 SUPPORTED_LOCALES = "da_DK,de_DE,en_US,en_GB,es_ES,fr_FR,it_IT,ja_JP,ko_KR,nl_NL,pl_PL,pt_BR,pt_PT,ru_RU,sv_SE,tr_TR,zh_CN,zh_TW"
 BASE_HEADERS = {"User-Agent": USER_AGENT, "Accept-Charset": "utf-8"}
 LOGIN_HEADERS = {
@@ -480,6 +484,53 @@ def read_marketplace(transport, session: DeviceSession) -> None:
            market="DE" if marketplace == MARKETPLACE_DE else "OTHER")
 
 
+class LibraryContinuation(dict):
+    """Private query values plus their server-selected target, never an export."""
+
+    def __init__(self, parameters, api_path=None, page_type="library"):
+        super().__init__(parameters)
+        self.api_path = api_path
+        self.page_type = page_type
+
+
+def resolve_library_api_path(api_path: str, current_url: str, parameters: dict):
+    """Resolve a server path on the existing API host and separate its query."""
+    if not isinstance(api_path, str) or not api_path or any(ord(char) < 33 for char in api_path):
+        raise FlowError("library", "invalid_pagination_api_path")
+    current = urllib.parse.urlsplit(current_url)
+    if api_path.startswith("cdp/"):
+        api_path = "/" + api_path
+    elif api_path.startswith(("dv-android/", "android/")):
+        prefix = next((item for item in CATALOG_TRANSFORM_PREFIXES if current.path.startswith(item)), None)
+        if prefix is None:
+            raise FlowError("library", "unresolved_pagination_api_path")
+        api_path = prefix + api_path
+    elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*", api_path):
+        # A logical API name is not enough to invent an HTTP endpoint.
+        raise FlowError("library", "unresolved_pagination_api_path")
+    try:
+        target = urllib.parse.urljoin(current_url, api_path)
+    except ValueError:
+        raise FlowError("library", "invalid_pagination_api_path") from None
+    checked_url(target, {urllib.parse.urlsplit(LIBRARY_BASE).hostname}, "library")
+    parts = urllib.parse.urlsplit(target)
+    if not any(parts.path.startswith(prefix) for prefix in CATALOG_TRANSFORM_PREFIXES):
+        raise FlowError("library", "unexpected_pagination_api_path")
+    decoded_path = urllib.parse.unquote(parts.path)
+    if "\\" in decoded_path or any(part in {".", ".."} for part in decoded_path.split("/")):
+        raise FlowError("library", "invalid_pagination_api_path")
+    query = {}
+    for key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True):
+        if key in query and query[key] != value:
+            raise FlowError("library", "conflicting_pagination_query")
+        query[key] = value
+    for key, value in parameters.items():
+        if key in query and query[key] != value:
+            raise FlowError("library", "conflicting_pagination_query")
+        query[key] = value
+    return parts.path, query
+
+
 def library_request_url(session: DeviceSession, start_index: int = 0,
                         continuation: dict | None = None, page_type: str = "library") -> str:
     if session.marketplace != MARKETPLACE_DE:
@@ -495,6 +546,7 @@ def library_request_url(session: DeviceSession, start_index: int = 0,
         "swiftPriorityLevel": "critical", "supportsCategories": "true",
     }
     base, transform = LIBRARY_BASE, "libraryInitial/v2.js"
+    server_path = getattr(continuation, "api_path", None)
     if continuation is not None:
         # Replay the server's context without changing this registered device.
         for key, value in continuation.items():
@@ -502,6 +554,10 @@ def library_request_url(session: DeviceSession, start_index: int = 0,
                 raise FlowError("library", "pagination_context_conflict")
         params.update(continuation)
         page_type = continuation.get("pageType", page_type)
+        if server_path is not None:
+            origin = urllib.parse.urlsplit(LIBRARY_BASE)
+            return urllib.parse.urlunsplit((origin.scheme, origin.netloc, server_path,
+                                            urllib.parse.urlencode(params), ""))
         if page_type == "browse":
             base, transform = LIBRARY_BASE.rsplit("library/", 1)[0], "browse/v2/browseInitial.js"
         elif page_type != "library":
@@ -529,7 +585,8 @@ def find_library_parameters(node, path=""):
     return None, None
 
 
-def library_continuation(document: dict, start_index: int, page_type: str = "library"):
+def library_continuation(document: dict, start_index: int, page_type: str = "library",
+                         current_url: str = LIBRARY_BASE + "libraryInitial/v2.js"):
     """Return private request parameters separately from serializable diagnostics.
 
     Kodi getPage takes the title group's paginationModel, recursively reads its
@@ -566,6 +623,7 @@ def library_continuation(document: dict, start_index: int, page_type: str = "lib
         return None, info
     if not isinstance(model, dict):
         return None, {**info, "reason": "invalid_pagination_model"}
+    info["api_path_present"] = bool(model.get("apiPath"))
     raw, parameter_path = find_library_parameters(model)
     if parameter_path is not None and not isinstance(raw, dict):
         return None, {**info, "reason": "invalid_pagination_parameters"}
@@ -575,6 +633,17 @@ def library_continuation(document: dict, start_index: int, page_type: str = "lib
            or not isinstance(value, (str, int, float, bool)) for key, value in raw.items()):
         return None, {**info, "reason": "invalid_pagination_parameters"}
     params = {key: str(value).lower() if isinstance(value, bool) else str(value) for key, value in raw.items()}
+    api_path = None
+    if model.get("apiPath"):
+        try:
+            api_path, params = resolve_library_api_path(model["apiPath"], current_url, params)
+        except FlowError as error:
+            # Routing labels are useful to diagnose a symbolic, non-URL target;
+            # never emit a full path/query or arbitrary server field contents.
+            for key, value in (("api_path_symbol", model["apiPath"]), ("page_type", params.get("pageType"))):
+                if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", value):
+                    info[key] = value
+            return None, {**info, "reason": error.reason}
     if "startIndex" not in params:
         if "startIndex" not in model or not isinstance(model.get("id"), str) or not model["id"]:
             return None, {**info, "reason": "missing_pagination_position"}
@@ -582,12 +651,12 @@ def library_continuation(document: dict, start_index: int, page_type: str = "lib
     if not re.fullmatch(r"[0-9]{1,12}", params["startIndex"]) or int(params["startIndex"]) <= start_index:
         return None, {**info, "reason": "nonadvancing_pagination_position"}
     next_page_type = params.get("pageType", page_type)
-    if next_page_type not in {"library", "browse"}:
-        return None, {**info, "reason": "unsupported_pagination_page_type"}
+    if api_path is None and next_page_type not in {"library", "browse"}:
+        return None, {**info, "reason": "missing_pagination_api_path"}
     params["pageSize"] = str(LIBRARY_PAGE_SIZE)
     info.update(state="next", parameter_keys=shape_keys(params), next_start_index=int(params["startIndex"]),
-                next_page_type=next_page_type)
-    return params, info
+                route_source="server_api_path" if api_path else "legacy_page_type")
+    return LibraryContinuation(params, api_path, next_page_type), info
 
 
 def library_text(value) -> str | None:
@@ -808,7 +877,7 @@ def fetch_library_page(transport, session: DeviceSession, start_index: int = 0,
             report_library_error(response, session, continuation)
             raise FlowError("library", "service_error")
     page = parse_library_page(document, start_index)
-    next_params, info = library_continuation(document, start_index, page_type)
+    next_params, info = library_continuation(document, start_index, page_type, response.url)
     page["continuation"] = info
     # Values remain separate: only page is ever written to the metadata export.
     return page, next_params
@@ -895,7 +964,7 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
                 stop_reason = info.get("reason", "missing_initial_continuation")
                 report("library", response_shape=json.dumps(page["shape"], separators=(",", ":")))
                 break
-            fingerprint = tuple(sorted(next_params.items()))
+            fingerprint = (next_params.api_path, next_params.page_type, tuple(sorted(next_params.items())))
             if fingerprint in seen_continuations:
                 stop_reason = "repeated_continuation"
                 break
@@ -903,7 +972,7 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
             previous_source_paths = set(page["offset_source_paths"])
             continuation = next_params
             start_index = int(next_params["startIndex"])
-            page_type = info["next_page_type"]
+            page_type = next_params.page_type
     except FlowError as error:
         stop_reason = error.reason
         pages.append({"page_number": len(pages) + 1, "start_index": start_index,

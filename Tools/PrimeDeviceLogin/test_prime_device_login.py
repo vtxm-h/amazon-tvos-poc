@@ -542,6 +542,102 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
                                session.device_id, "swift-secret", "user@example.invalid", "https://example.invalid/"):
                     self.assertNotIn(secret, diagnostic)
 
+    def test_library_all_uses_server_api_path_for_synthetic_unrecognized_page_type_without_secret_export(self):
+        # Only the field names below came from the user's response shape.
+        # Endpoint, routing labels, token values and titles are synthetic fixtures.
+        server_path = "/cdp/mobile/getDataByTransform/v1/dv-android/fixture/owned-next/v1.js"
+        route_token = "route-only-secret+/=&%"
+        api_path = server_path + "?routeToken=" + quote(route_token, safe="")
+        cursor = "service-secret+/=&%"
+        model = {"analytics": {}, "apiPath": api_path, "paginationType": "SYNTHETIC_NEXT",
+                 "text": "Synthetic next page", "parameters": {
+                     "decorationScheme": "SYNTHETIC_DECORATION", "pageId": "synthetic-owned",
+                     "pageType": "SYNTHETIC_OWNED_LIBRARY", "serviceToken": cursor,
+                     "startIndex": 20, "swiftId": "swift-secret", "widgetScheme": "SYNTHETIC_WIDGET"}}
+        first = {"resource": {"titles": [{"collectionItemList": [
+            {"catalogId": f"fixture-{number}", "title": f"Synthetic movie {number}"}
+            for number in range(20)], "paginationModel": model}]}}
+        last = {"resource": {"titles": [{"collectionItemList": [
+            {"catalogId": "fixture-20", "title": "Synthetic movie 20"}]}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "device-session.json"
+            session = login.DeviceSession("access-secret", "refresh-secret", "d" * 32,
+                                          3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+            login.save_session(session_path, session)
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, first), (200, {}, last)])
+            output = io.StringIO()
+            with patch.object(login, "Transport", return_value=transport), contextlib.redirect_stdout(output):
+                self.assertEqual(login.main(["library-all", "--session", str(session_path)]), 0)
+            self.assertEqual(len(transport.requests), 3)
+            following = urlsplit(transport.requests[-1][2])
+            self.assertEqual(following.hostname, "atv-ps-eu.amazon.de")
+            self.assertEqual(following.path, server_path)
+            query = parse_qs(following.query)
+            self.assertEqual(query["routeToken"], [route_token])
+            self.assertEqual(query["serviceToken"], [cursor])
+            self.assertEqual(query["pageType"], ["SYNTHETIC_OWNED_LIBRARY"])
+            self.assertEqual(query["startIndex"], ["20"])
+            self.assertEqual(query["pageSize"], ["20"])
+            exported = (Path(folder) / "library.json").read_text()
+            saved = json.loads(exported)
+            self.assertEqual(saved["unique_title_ids"], 21)
+            self.assertEqual(saved["pages"][0]["continuation"]["route_source"], "server_api_path")
+            for secret in (api_path, route_token, quote(route_token, safe=""), cursor,
+                           "swift-secret", session.access_token, session.refresh_token, session.device_id):
+                self.assertNotIn(secret, exported)
+                self.assertNotIn(secret, output.getvalue())
+
+    def test_server_api_path_normalizes_same_host_routes_and_rejects_conflicting_or_external_targets(self):
+        # Synthetic endpoints exercise URL handling, not live endpoint discovery.
+        origin = "https://atv-ps-eu.amazon.de"
+        prefix = "/cdp/mobile/getDataByTransform/v1/"
+        current_path = prefix + "dv-android/fixture/list.js"
+        current_url = origin + current_path + "?previous=discarded"
+        destination = prefix + "dv-android/fixture/next.js"
+        token = "query-only+/=&%"
+        cases = [(destination, destination), (origin + destination, destination),
+                 (destination.lstrip("/"), destination),
+                 ("dv-android/fixture/next.js", destination),
+                 ("android/fixture/next.js", prefix + "android/fixture/next.js"),
+                 ("next.js", destination), ("?routeToken=" + quote(token, safe=""), current_path)]
+        for raw, expected in cases:
+            if not raw.startswith("?"):
+                raw += "?routeToken=" + quote(token, safe="")
+            with self.subTest(path_kind=raw.split("?", 1)[0]):
+                path, params = login.resolve_library_api_path(raw, current_url, {"startIndex": "20"})
+                self.assertEqual(path, expected)
+                self.assertEqual(params["routeToken"], token)
+                self.assertEqual(params["startIndex"], "20")
+                self.assertNotIn("previous", params)
+        blocked = ["https://example.invalid" + destination, "//example.invalid" + destination,
+                   "http://atv-ps-eu.amazon.de" + destination,
+                   "https://user:password@atv-ps-eu.amazon.de" + destination,
+                   destination + "?routeToken=one&routeToken=two"]
+        for raw in blocked:
+            with self.subTest(blocked=raw.split("?", 1)[0]), self.assertRaises(login.FlowError):
+                login.resolve_library_api_path(raw, current_url, {"startIndex": "20"})
+        with self.assertRaises(login.FlowError) as raised:
+            login.resolve_library_api_path(destination + "?startIndex=40", current_url, {"startIndex": "20"})
+        self.assertEqual(raised.exception.reason, "conflicting_pagination_query")
+
+    def test_server_api_path_query_cannot_replace_registered_device_before_request(self):
+        # A query-only conflicting identity must be checked just like parameters.
+        api_path = "/cdp/mobile/getDataByTransform/v1/dv-android/fixture/next.js?deviceID=other-device"
+        first = {"resource": {"collectionItemList": [{"catalogId": "fixture", "title": "Synthetic title"}],
+                              "paginationModel": {"apiPath": api_path,
+                                                  "parameters": {"startIndex": 20, "pageType": "SYNTHETIC"}}}}
+        session = login.DeviceSession("access-secret", "refresh-secret", "e" * 32,
+                                      3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+        transport = ScriptedTransport([(200, {}, first)])
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output):
+            result = login.read_all_library_pages(transport, session, Path(folder) / "device-session.json")
+        self.assertEqual(result["result"], "partial")
+        self.assertEqual(result["stop_reason"], "pagination_context_conflict")
+        self.assertEqual(len(transport.requests), 1)
+        self.assertNotIn("other-device", json.dumps(result))
+        self.assertNotIn("other-device", output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
