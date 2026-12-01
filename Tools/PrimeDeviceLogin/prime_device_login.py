@@ -560,8 +560,8 @@ def library_request_url(session: DeviceSession, start_index: int = 0,
                                             urllib.parse.urlencode(params), ""))
         if page_type == "browse":
             base, transform = LIBRARY_BASE.rsplit("library/", 1)[0], "browse/v2/browseInitial.js"
-        elif page_type != "library":
-            raise FlowError("library", "unsupported_pagination_page_type")
+        # pageType is server-owned query context, not a closed endpoint enum.
+        # Without a supplied API path, retain the library operation being paged.
     if start_index > 0:
         transform = transform.replace("Initial", "Next")
         params.setdefault("startIndex", str(start_index))
@@ -624,6 +624,9 @@ def library_continuation(document: dict, start_index: int, page_type: str = "lib
     if not isinstance(model, dict):
         return None, {**info, "reason": "invalid_pagination_model"}
     info["api_path_present"] = bool(model.get("apiPath"))
+    pagination_type = model.get("paginationType")
+    if isinstance(pagination_type, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", pagination_type):
+        info["pagination_type"] = pagination_type
     raw, parameter_path = find_library_parameters(model)
     if parameter_path is not None and not isinstance(raw, dict):
         return None, {**info, "reason": "invalid_pagination_parameters"}
@@ -651,11 +654,12 @@ def library_continuation(document: dict, start_index: int, page_type: str = "lib
     if not re.fullmatch(r"[0-9]{1,12}", params["startIndex"]) or int(params["startIndex"]) <= start_index:
         return None, {**info, "reason": "nonadvancing_pagination_position"}
     next_page_type = params.get("pageType", page_type)
-    if api_path is None and next_page_type not in {"library", "browse"}:
-        return None, {**info, "reason": "missing_pagination_api_path"}
+    if isinstance(next_page_type, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,63}", next_page_type):
+        info["page_type"] = next_page_type
     params["pageSize"] = str(LIBRARY_PAGE_SIZE)
     info.update(state="next", parameter_keys=shape_keys(params), next_start_index=int(params["startIndex"]),
-                route_source="server_api_path" if api_path else "legacy_page_type")
+                route_source="server_api_path" if api_path else
+                             "browse_endpoint" if next_page_type == "browse" else "library_endpoint")
     return LibraryContinuation(params, api_path, next_page_type), info
 
 

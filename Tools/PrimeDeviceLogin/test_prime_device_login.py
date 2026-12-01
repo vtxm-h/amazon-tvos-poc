@@ -638,6 +638,62 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
         self.assertNotIn("other-device", json.dumps(result))
         self.assertNotIn("other-device", output.getvalue())
 
+    def test_library_next_replays_unknown_page_type_when_api_path_missing_null_or_empty(self):
+        # Field names reflect the supplied response shape. All routing labels,
+        # token values and titles below are synthetic, not captured live values.
+        returned = {"decorationScheme": "SYNTHETIC_DECORATION", "pageId": "synthetic-owned",
+                    "pageType": "SYNTHETIC_OWNED_LIBRARY", "serviceToken": "private-cursor+/=&%",
+                    "startIndex": 20, "swiftId": "private-swift-context", "widgetScheme": "SYNTHETIC_WIDGET"}
+        for path_case, api_path in (("missing", None), ("null", None), ("empty", "")):
+            for next_status in (200, 400):
+                with self.subTest(api_path=path_case, next_http=next_status):
+                    model = {"parameters": dict(returned), "paginationType": "SYNTHETIC_NEXT"}
+                    if path_case != "missing":
+                        model["apiPath"] = api_path
+                    first = {"resource": {"titles": [{"collectionItemList": [
+                        {"catalogId": "fixture-a", "title": "Synthetic A"}], "paginationModel": model}]}}
+                    last = ({"resource": {"titles": [{"collectionItemList": [
+                        {"catalogId": "fixture-b", "title": "Synthetic B"}]}]}}
+                            if next_status == 200 else {"error": {"code": "InvalidParameter"}})
+                    with tempfile.TemporaryDirectory() as folder:
+                        session_path = Path(folder) / "device-session.json"
+                        session = login.DeviceSession("private-access", "private-refresh", "f" * 32,
+                                                      3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+                        login.save_session(session_path, session)
+                        finished_path = Path(folder) / "library.json"
+                        previous = '{"previous_export":"keep"}\n'
+                        if next_status == 400:
+                            finished_path.write_text(previous)
+                        transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, first), (next_status, {}, last)])
+                        output = io.StringIO()
+                        with patch.object(login, "Transport", return_value=transport), contextlib.redirect_stdout(output):
+                            code = login.main(["library-all", "--session", str(session_path)])
+                        self.assertEqual(len(transport.requests), 3)
+                        following = transport.requests[-1]
+                        self.assertEqual(following[1], "GET")
+                        self.assertTrue(urlsplit(following[2]).path.endswith("library/libraryNext/v2.js"))
+                        query = parse_qs(urlsplit(following[2]).query)
+                        for key, value in returned.items():
+                            self.assertEqual(query[key], [str(value)])
+                        self.assertEqual(query["pageSize"], ["20"])
+                        if next_status == 200:
+                            self.assertEqual(code, 0)
+                            exported = finished_path.read_text()
+                            saved = json.loads(exported)
+                            self.assertEqual(saved["unique_title_ids"], 2)
+                        else:
+                            self.assertNotEqual(code, 0)
+                            self.assertEqual(finished_path.read_text(), previous)
+                            exported = (Path(folder) / "library.partial.json").read_text()
+                            saved = json.loads(exported)
+                            self.assertEqual(saved["result"], "partial")
+                            self.assertEqual(saved["stop_reason"], "http_error")
+                            self.assertEqual(saved["items"][0]["id"], "fixture-a")
+                        for secret in (returned["serviceToken"], returned["swiftId"], session.access_token,
+                                       session.refresh_token, session.device_id):
+                            self.assertNotIn(secret, exported)
+                            self.assertNotIn(secret, output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
