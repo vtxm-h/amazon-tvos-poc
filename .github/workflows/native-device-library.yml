@@ -27,6 +27,7 @@ jobs:
       - name: Xcode version
         run: xcodebuild -version
       - name: Offline Swift checks
+        timeout-minutes: 5
         run: bash Scripts/check-local.sh unit
       - name: tvOS simulator build
         run: >-
