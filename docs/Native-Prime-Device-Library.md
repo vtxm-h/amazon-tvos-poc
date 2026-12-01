@@ -2,6 +2,8 @@
 
 Stand: 1. Dezember 2026. Branch: `feature/native-device-library`.
 
+**Aktuelle Nachbesserung: Covercache v2 und zusätzliche Titeldetails.** Zwei öffentlich abrufbare Bilder aus dem Nutzerprotokoll sind beide Hochkantbilder im Verhältnis 3:4 und jeweils rund 5 MB groß. Die aktuelle Umsetzung verwendet passende kleinere Bildvarianten, zeigt das vollständige Bild ohne Beschnitt und lädt zusätzliche Metadaten erst beim Öffnen eines Titels. Für Codecommit `5786c3b` bestanden [98 Swift-Prüfungen, beide tvOS-Builds und zwei Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176). Der Test dieser Nachbesserung auf dem physischen Apple TV steht aus. [Messwerte und Umfang](evidence/2026-12-01-artwork-and-details.md)
+
 ## Umsetzung
 
 Die tvOS-App verwendet jetzt unter **Amazon-Konto** denselben Geräte-Anmeldeweg, der im Python-Experiment erfolgreich gegen Amazon geprüft wurde: Anmeldung, manueller Bestätigungscode, PKCE-Codeaustausch, Geräteregistrierung, Token-Erneuerung und Ermittlung des deutschen Marktplatzes. Die Eingabe erfolgt in nativen SwiftUI-Feldern. Für diesen Weg muss keine eigene LWA-Client-ID in Xcode eingetragen werden.
@@ -17,6 +19,7 @@ Beim App-Start wird eine vorhandene Registrierung geladen und bei Bedarf erneuer
 | [PrimeDeviceCredentialStore.swift](../App/AmazonService/PrimeDeviceCredentialStore.swift) | Vollständige Registrierung in einem getrennten Keychain-Eintrag |
 | [PrimeDeviceClient.swift](../App/AmazonService/PrimeDeviceClient.swift) | Kontozustand, Sitzungserneuerung, Abbruch, autorisierte Bibliotheksanfragen |
 | [PrimeDeviceLibrary.swift](../App/AmazonService/PrimeDeviceLibrary.swift) | Initial- und Folgeseiten, Deduplizierung, Normalisierung |
+| [PrimeDeviceDetails.swift](../App/AmazonService/PrimeDeviceDetails.swift) | Titelbezogener Detailabruf mit Jahr, Laufzeit, Genre, Regie, Alter und gegebenenfalls IMDb-Wertung |
 | [AmazonAccountView.swift](../App/AmazonService/AmazonAccountView.swift) | Native Anmeldedaten- und Code-Eingabe |
 
 Der bisherige LWA-Client bleibt als getrennte Implementierung mit seinen bestehenden Tests erhalten. Der neue App-Einstieg verwendet `PrimeDeviceClient` direkt.
@@ -33,23 +36,41 @@ Nach Abmeldung zeigt die App die ausdrücklich bezeichnete Demobibliothek. Im an
 
 ## Cover beim Scrollen
 
-Der gemeldete Gerätelauf verwendete für jede Kachel ein eigenes `AsyncImage`. Die anschließende Korrektur ersetzt dies durch [LibraryPosterCache.swift](../App/Library/LibraryPosterCache.swift): Alle Kacheln und Detailansichten verwenden denselben Bildspeicher. Bereits dekodierte Cover werden beim Wiederanzeigen sofort übernommen. Gleichzeitige Anfragen für dieselbe URL teilen einen Download; das Verlassen einer Kachel bricht diesen gemeinsamen Abruf nicht ab.
+Der erste Fix ersetzte die einzelnen `AsyncImage`-Instanzen durch einen gemeinsamen Cache. Der anschließende Nutzerlauf zeigte weiter kurze Bildhaltung und zwei Zeitüberschreitungen beim Abruf öffentlicher Cover. Die beiden betroffenen Originale messen 1920 × 2560 und 2250 × 3000 Pixel, jeweils 3:4; sie sind 5.186.643 und 4.688.713 Bytes groß. Die geprüften Varianten mit `._SX720_.jpg` antworteten mit HTTP 200, messen jeweils 720 × 960 Pixel und sind 187.481 beziehungsweise 79.180 Bytes groß. Diese zwei Proben rechtfertigen keine Aussage über die gesamte Bibliothek und keinen pauschalen Wechsel zu Querformatkacheln. [Bildmessung](evidence/2026-12-01-artwork-and-details.md#öffentliche-bildproben)
 
-Der Speicher hält verkleinerte Bitmaps mit höchstens 960 Pixeln an der längsten Seite und einem Cachebudget von 64 MiB. Ein getrennter Dateicache von höchstens 128 MiB hält heruntergeladene Bilder für erneutes Anzeigen nach einer Speicherfreigabe oder einem App-Neustart vor. Ältere Dateieinträge werden bei Platzbedarf entfernt. tvOS darf diesen Cache ebenfalls freigeben. Bildabrufe verwenden keine Amazon-Kontotokens oder Login-Cookies.
+[LibraryPosterCache.swift](../App/Library/LibraryPosterCache.swift) verwendet in Version 2 einen nach letzter Nutzung geordneten Speicher mit 96 MiB Budget. Der Dateicache hält verkleinerte Bilder statt der großen Originale und bleibt auf 128 MiB begrenzt. Bereits vorhandene Originaldateien werden beim Lesen umgewandelt. Gleichzeitige Anfragen für dasselbe Bild teilen einen Abruf; insgesamt beginnen höchstens vier Bildtransfers gleichzeitig. Bei einer Zeitüberschreitung erfolgt höchstens eine automatische Wiederholung, danach verhindert eine kurze Wartefrist sofortige neue Versuche derselben Kachel. tvOS darf Cachedateien weiterhin freigeben.
 
-Die Änderung betrifft die Coveranzeige. Ein weiterer Test auf dem physischen Apple TV muss das Scrollverhalten der korrigierten Version bestätigen. Der bestehende Play-Button in `LibraryTitleView` wird erst mit einer angeschlossenen Wiedergabesitzung angezeigt; diese wird im nativen Geräteclient noch nicht erzeugt.
+Für die konkret geprüfte öffentliche CDN-Pfadform wird zuerst die kleinere Variante angefordert. Falls der Server diese Variante mit HTTP 400 oder 404 ablehnt, bleibt das Original als Rückfall erhalten. Andere Bild-URLs werden nicht nach einem geratenen Schema umgeschrieben. Bibliothek und Details teilen den Cache. Bildabrufe verwenden keine Amazon-Kontotokens oder Login-Cookies.
+
+Die echte Bibliothek verwendet einen 3:4-Bildrahmen und passt das vollständige Bild darin ein. Die Demobibliothek behält ihre bisherigen 2:3-Karten. `titleImageUrls.POSTER` wird bei der Auswahl bevorzugt; generische Felder wie `BOX_ART` werden nicht automatisch als ein bestimmtes Seitenverhältnis klassifiziert. Aggregierte Diagnosewerte zeigen beim nächsten Gerätelauf die tatsächlich gelesenen Bildformen und gewählten Quellfelder. Der Scrolltest auf dem Apple TV steht für Version 2 noch aus.
+
+## Details und Beschreibungssprache
+
+Der Bibliotheksparser übernimmt Jahre jetzt auch aus den belegten Feldern `publicReleaseDate` und `releaseDate` in Unix-Millisekunden. Negative Zeitstempel für Filme vor 1970 bleiben erhalten. Zusätzlich wird die Laufzeit aus `runtime.valueMillis` erkannt.
+
+Beim Öffnen einer Detailseite lädt [PrimeDeviceDetails.swift](../App/AmazonService/PrimeDeviceDetails.swift) über den aus ScriptGod bekannten Pfad `android/atf/v3.jstl` die Daten des ausgewählten Titels. Abgerufene Details bleiben für 15 Minuten innerhalb der aktuellen Sitzung im Speicher; sie werden nicht für die gesamte Bibliothek vorab geladen. Jahr, Laufzeit, Genre, Regie und Altersangabe erscheinen, soweit Amazon sie liefert. Eine IMDb-Wertung samt Bewertungszahl wird nur angezeigt, wenn diese Felder in der Amazon-Antwort enthalten sind. Es gibt dafür keinen zusätzlichen Drittanbieterabruf.
+
+Bibliotheks- und Detailrequests fordern Deutsch mit `osLocale=de_DE`, `uxLocale=de_DE` und `Accept-Language: de-DE,de;q=0.9` an. Das ist keine Garantie für die Sprache einer gelieferten Beschreibung. [LibrarySynopsis.swift](../App/Library/LibrarySynopsis.swift) bewertet deshalb vorhandene Texte lokal: Eine verlässlich als Deutsch erkannte Detailbeschreibung wird bevorzugt, andernfalls ein entsprechender Bibliothekstext. Fremdsprachige oder zu kurze, uneindeutige Texte bleiben über **Originalbeschreibung anzeigen** erreichbar und erscheinen nicht automatisch als englische Prosa. Es findet keine automatische Übersetzung und keine Änderung der Amazon-Kontosprache statt.
+
+Der bestehende Play-Button in `LibraryTitleView` wird erst mit einer angeschlossenen Wiedergabesitzung angezeigt. Diese Verbindung und der Basis-Prime-Katalog sind weiterhin offen; die Metadatenergänzung implementiert keinen Wiedergabe- oder Prime-Katalogzugriff.
+
+## In Amazon ausgeblendete Käufe
+
+Die Kaufbibliothek zeigt bislang auch Titel, die der Nutzer bereits in Amazons Oberfläche ausgeblendet hat. Die automatische Übernahme dieses Zustands ist noch offen. Der konkrete nächste Ansatz sind die von Amazon gelieferten Bibliotheksfilter und die Statusfelder eines bekanntermaßen ausgeblendeten Kaufs. Die Referenzclients belegen noch kein hierfür verwendbares Statusfeld; `removeAction` allein sagt nicht, ob ein Titel bereits ausgeblendet ist. [Befund und Quellen](evidence/2026-12-01-artwork-and-details.md#bereits-bei-amazon-ausgeblendete-käufe)
 
 ## Nachweise und Grenzen
 
-Der [native Gerätelauf vom 1. Dezember 2026](evidence/2026-12-01-native-device-library-live.md) bestätigt Registrierung, Startup und 23 Bibliotheksantworten mit HTTP 200: einmal `library_initial` und 22-mal `library_next`. Anschließend bestätigte der Nutzer die sichtbaren Cover der echten Bibliothek auf dem Apple TV. Aus dem Clientablauf folgt, dass die DE-Zuordnung und das Speichern der Sitzung im Schlüsselbund erfolgreich abgeschlossen wurden. Wiederaufnahme nach einem App-Neustart und native Token-Erneuerung sind damit noch nicht separat gemessen.
+Der [erste native Gerätelauf vom 1. Dezember 2026](evidence/2026-12-01-native-device-library-live.md) bestätigt Registrierung, Startup und 23 Bibliotheksantworten mit HTTP 200: einmal `library_initial` und 22-mal `library_next`. Anschließend bestätigte der Nutzer die sichtbaren Cover der echten Bibliothek auf dem Apple TV. Aus dem Clientablauf folgt, dass die DE-Zuordnung und das Speichern der Sitzung im Schlüsselbund erfolgreich abgeschlossen wurden. Im [späteren Nutzerprotokoll](evidence/2026-12-01-artwork-and-details.md#neues-nutzerprotokoll) folgen Startup und Bibliotheksabruf ohne sichtbaren Login oder neue Registrierung. Das ist ein Indiz für die Wiederverwendung der gespeicherten Sitzung, aber kein separat protokollierter Prozessneustart oder Build-Fingerprint. Eine native Token-Erneuerung ist in diesem Protokoll nicht enthalten.
 
 Eine genaue Titelzahl wurde im nativen Lauf nicht protokolliert. Der getrennte [Python-Lauf](../Tools/PrimeDeviceLogin/evidence/2026-12-01-library-traversal.md) lieferte 445 Einträge und 444 verschiedene Titel auf 23 Seiten, davon 372 Filme und 72 Staffeln. Sein letzter Serverzustand enthielt keine nächste Seite. Diese Zählwerte gehören zum Python-Lauf.
 
-Zwei Bedienbefunde bleiben aus dem nativen Gerätelauf offen: Beim Hoch- und Herunterscrollen laden bereits sichtbare Cover erneut, und der Nutzer sieht keinen Play-Button. Das erneute Laden der Cover ist noch kein Nachweis wiederholter Bibliotheksabrufe. Der Geräteclient liefert derzeit Bibliotheksdaten; ein titelbezogener Amazon-Wiedergabekontext samt FairPlay-Lizenzzugriff ist noch nicht angeschlossen. Der Lauf belegt keine Korrektur des Cover-Verhaltens und keinen Amazon-Wiedergabestart.
+Der Nutzer bestätigte flüssiges Scrollen bei Filmen und Serien, berichtete aber weiter kurze Cachehaltung, beschnitten wirkende Cover und fehlende Detaildaten. Er stellte außerdem klar, dass der zweite vollständige Bibliotheksdurchlauf durch bewusstes **Aktualisieren** ausgelöst wurde. Daraus wird kein automatischer Neuabruf beim Scrollen abgeleitet; ein entsprechender Reload-Guard wurde nicht ergänzt. Der Play-Button und der Prime-Katalog bleiben unabhängig davon offen.
 
 Die isolierten Swift-Prüfungen decken den Formular- und MFA-Ablauf, Registrierung, Refresh, die vorher gefundenen HTML-Fehlerinterpretationen, eine synthetische 23-Seiten-Bibliothek und den Sitzungslebenszyklus ab. Die Testdaten enthalten keine aufgezeichneten Kontodaten. Der [GitHub-Workflow](../.github/workflows/native-device-library.yml) kompiliert auf macOS, baut für tvOS-Simulator und Gerät und prüft den Anmeldedialog sowie die vorhandene Bibliotheksnavigation.
 
-Der [erfolgreiche macOS-/tvOS-Lauf der Coverkorrektur](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46734671371) prüfte Codecommit `cc7b27407db2b485892556846c1e78a60834a7d6` mit Xcode 26.6. Alle 83 Swift-Prüfungen, beide tvOS-Builds und die zwei vorhandenen UI-Tests bestanden. Der ursprüngliche Geräteclient war zuvor bereits im [Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) geprüft worden.
+### Historische Prüfung der ersten Coverkorrektur
+
+Der [erfolgreiche macOS-/tvOS-Lauf der ersten Coverkorrektur](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46734671371) prüfte Codecommit `cc7b27407db2b485892556846c1e78a60834a7d6` mit Xcode 26.6. Alle 83 Swift-Prüfungen, beide tvOS-Builds und die zwei vorhandenen UI-Tests bestanden. Diese Ergebnisse gehören zu Version 1 und belegen nicht die nachfolgende Cache- und Detailänderung. Der ursprüngliche Geräteclient war zuvor bereits im [Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) geprüft worden.
 
 | Prüfung | Ergebnis |
 | --- | --- |
@@ -68,6 +89,12 @@ Der [erfolgreiche macOS-/tvOS-Lauf der Coverkorrektur](https://github.com/vtxm-h
 Der CI-Lauf führte keinen Amazon-Login aus und installierte keine App auf dem physischen Apple TV. Der anschließend vom Nutzer ausgeführte Gerätelauf ist der oben verlinkte separate Live-Nachweis.
 
 Der erste unsignierte Simulator-UI-Lauf zeigte die Anmeldefelder, aber einen abweichenden Kontostatus. Für den abschließenden UI-Lauf wurde die App ad hoc signiert; danach bestand auch die Prüfung des abgemeldeten Kontozustands. Der Anwendungs-Code und seine Behandlung von Keychain-Fehlern wurden dafür nicht geändert. Die beiden ausgewählten Tests endeten am 1. Dezember 2026 mit `Executed 2 tests, with 0 failures` und `TEST SUCCEEDED`.
+
+### Prüfung der Nachbesserung v2
+
+Der [macOS-/tvOS-Lauf für Codecommit `5786c3b1537da58de9805b78a2be148d655c5f59`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176) bestand unter Xcode 26.6. Erfolgreich waren insgesamt 98 Swift-Prüfungen: 61 bestehende Prüfungen, 6 Authentifizierungs-, 6 Bibliotheks-, 9 Sitzungs-, 9 Covercache-, 4 Detail- und 3 Sprachprüfungen. Simulatorbuild und unsignierter Gerätebuild endeten mit `BUILD SUCCEEDED`. Die zwei bestehenden UI-Tests für die native Anmeldeansicht und die Fokuswiederherstellung nach Filmdetails endeten mit `Executed 2 tests, with 0 failures` und `TEST SUCCEEDED`.
+
+Der CI-Lauf verwendete isolierte Antworten und führte keinen Amazon-Kontologin oder authentifizierten Detailabruf aus. Auf dem physischen Apple TV stehen Coverhaltung, Detailabruf und Beschreibungsauswahl für diese Version noch aus.
 
 ## Auf dem Entwicklungsmac öffnen
 
@@ -114,4 +141,4 @@ bash Scripts/check-prime-device-client.sh
 
 Die Wiederaufnahme nach einem App-Neustart und ein Bibliotheksrefresh prüfen anschließend die gespeicherte Registrierung. Bei einer zusätzlichen Amazon-Challenge, die keine unterstützte OTP-Abfrage ist, zeigt die App einen konkreten Hinweis; dieser Fall ist nicht als erfolgreicher Login behandelt.
 
-Die Xcode-Konsole meldet beim echten Transport feste Operationsnamen und HTTP-Status, etwa `prime_device operation=register http=200`. URLs, Abfrageparameter, Anmeldeformulare, Codes, Tokens und Antwortinhalte werden dabei nicht ausgegeben.
+Die eigenen Diagnosezeilen melden beim echten Transport feste Operationsnamen und HTTP-Status, etwa `prime_device operation=register http=200`. `prime_library operation=metadata_summary` ergänzt aggregierte Titel- und Metadatenzahlen; `poster_cache version=2` kennzeichnet die Cachekonfiguration und Treffer-/Transferzahlen. Diese eigenen Zeilen enthalten keine Titel, Bild-URLs, Kontotokens oder Antwortinhalte. Zusätzliche URLSession-Systemmeldungen können bei Bildfehlern öffentliche Coveradressen nennen, wie im Nutzerprotokoll beobachtet.
