@@ -15,7 +15,9 @@ struct FairPlayPOCApp: App {
 
     var body: some Scene {
         WindowGroup {
-            library
+            ZStack {
+                library
+            }
                 .sheet(isPresented: $showsAccount) {
                     AmazonAccountView(client: client, status: accountStatus)
                 }

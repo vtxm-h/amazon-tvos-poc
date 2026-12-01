@@ -93,6 +93,7 @@ struct PrimeDeviceHTTPTransport: Sendable {
                 guard let http = response as? HTTPURLResponse, let responseURL = http.url,
                       data.count <= 4 * 1_024 * 1_024 else { throw PrimeDeviceError.invalidResponse }
                 _ = try PrimeDeviceProfile.checkedURL(responseURL)
+                print("prime_device operation=\(diagnosticOperation(url)) http=\(http.statusCode)")
                 let headers = http.allHeaderFields.reduce(into: [String: String]()) { result, field in
                     guard let key = field.key as? String else { return }
                     result[key] = String(describing: field.value)
@@ -102,9 +103,22 @@ struct PrimeDeviceHTTPTransport: Sendable {
                 if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                     throw CancellationError()
                 }
+                print("prime_device operation=\(diagnosticOperation(url)) result=transport_or_response_error")
                 if let fixed = error as? PrimeDeviceError { throw fixed }
                 throw PrimeDeviceError.transport
             }
+        }
+    }
+
+    private static func diagnosticOperation(_ url: URL) -> String {
+        switch url.path {
+        case "/auth/register": return "register"
+        case "/auth/token": return "refresh"
+        case "/cdp/usage/v3/GetAppStartupConfig": return "startup"
+        case let path where path.hasSuffix("libraryInitial/v2.js"): return "library_initial"
+        case let path where path.hasSuffix("libraryNext/v2.js"): return "library_next"
+        case let path where path.hasPrefix("/ap/"): return "signin"
+        default: return "service"
         }
     }
 }
