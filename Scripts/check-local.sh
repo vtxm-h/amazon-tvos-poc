@@ -20,5 +20,8 @@ if [[ ${1:-unit} == unit ]]; then
         Tests/PrimeLibraryChecks.swift -o .build/prime-library-checks
     .build/prime-library-checks
     bash Scripts/check-prime-device-client.sh
+    xcrun swiftc -swift-version 5 -warnings-as-errors -module-cache-path .build/ModuleCache \
+        App/Library/LibraryPosterCache.swift Tests/LibraryPosterCacheChecks.swift -o .build/library-poster-cache-checks
+    .build/library-poster-cache-checks
 fi
 

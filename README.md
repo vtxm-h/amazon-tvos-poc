@@ -4,7 +4,9 @@ SwiftUI-App mit einem echten tvOS-Target ab tvOS 17. Die beiden Wiedergabetasten
 
 ## Prime Video · Projektstand am 1. Dezember 2026
 
-Der Branch `feature/native-device-library` integriert den funktionierenden Geräte-Anmeldeweg, die Sitzungserneuerung im Schlüsselbund und die paginierte Amazon.de-Kaufbibliothek direkt in die tvOS-App. Der Python-Referenzlauf lieferte 444 verschiedene Titel auf 23 Seiten. Umsetzung, Teststand und Öffnen auf dem Entwicklungsmac stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](docs/Native-Prime-Device-Library.md).
+Der Branch `feature/native-device-library` integriert den Geräte-Anmeldeweg, die Sitzungserneuerung und die paginierte Amazon.de-Kaufbibliothek direkt in die tvOS-App; die vollständige Sitzung wird im Schlüsselbund gespeichert. **Native Registrierung und Anzeige der echten Bibliothek sind am Apple TV bestätigt:** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200, und der Nutzer sah die Cover. Eine genaue native Titelzahl wurde nicht erfasst. Die 444 verschiedenen Titel auf 23 Seiten stammen aus dem getrennten Python-Referenzlauf. [Nachweis des nativen Gerätelaufs](docs/evidence/2026-12-01-native-device-library-live.md)
+
+Der anschließende Coverfix ergänzt einen gemeinsamen Speicher- und Dateicache gegen wiederholtes Laden beim Scrollen; die Bestätigung am Gerät steht für diese Korrektur noch aus. Der Geräteclient liefert bisher keine Amazon-Wiedergabekontexte oder FairPlay-Lizenzen, deshalb ist der vorhandene Play-Button noch nicht angeschlossen. Umsetzung, Teststand und Öffnen des vorhandenen stabilen Worktrees auf dem Entwicklungsmac stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](docs/Native-Prime-Device-Library.md).
 
 Die [Projektdokumentation zu Prime Video auf Apple TV](docs/Prime-Video-Apple-TV.md) bündelt Quellen, Versuchsaufbauten und Geräteergebnisse. Im separaten nativen Testbuild lief ein Amazon.de-Kauffilm mit Bild und Ton am Apple TV. Die wiederverwendbare Kontext- und Lizenzquelle für weitere Käufe ist offen. Die folgende Tabelle hält den früheren Stand des Referenzprojekts fest.
 

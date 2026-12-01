@@ -80,13 +80,7 @@ struct LibraryPoster: View {
                                 .padding(width * 0.095)
                         }
                         if let url = title.publicPosterURL {
-                            AsyncImage(url: url) { phase in
-                                if let image = phase.image {
-                                    image.resizable().scaledToFill()
-                                        .frame(width: width, height: height)
-                                        .clipped()
-                                }
-                            }
+                            CachedLibraryPoster(url: url, width: width, height: height)
                         }
                     }
                 }
@@ -118,3 +112,30 @@ struct LibraryPoster: View {
         }
     }
 }
+
+private struct CachedLibraryPoster: View {
+    let url: URL
+    let width: CGFloat
+    let height: CGFloat
+    @State private var loaded: (url: URL, image: LibraryPosterImage)?
+
+    var body: some View {
+        let image = loaded?.url == url ? loaded?.image : LibraryPosterCache.shared.cachedImage(for: url)
+        ZStack {
+            if let image {
+                Image(decorative: image.bitmap, scale: 1)
+                    .resizable().scaledToFill()
+                    .frame(width: width, height: height)
+                    .clipped()
+            }
+        }
+        .frame(width: width, height: height)
+        .task(id: url) {
+            if let image = await LibraryPosterCache.shared.image(for: url), !Task.isCancelled {
+                loaded = (url, image)
+            }
+        }
+        .onDisappear { loaded = nil }
+    }
+}
+

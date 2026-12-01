@@ -24,6 +24,7 @@
 		0000000000000000000000D1 /* LibraryRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006D /* LibraryRepository.swift */; };
 		0000000000000000000000D2 /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006E /* LibraryView.swift */; };
 		0000000000000000000000D3 /* LibraryPoster.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006F /* LibraryPoster.swift */; };
+		0000000000000000000000E5 /* LibraryPosterCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000081 /* LibraryPosterCache.swift */; };
 		0000000000000000000000D4 /* LibraryTitleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000070 /* LibraryTitleView.swift */; };
 		0000000000000000000000D5 /* DemoLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000071 /* DemoLibrary.json */; };
 		0000000000000000000000D6 /* LibraryUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000072 /* LibraryUITests.swift */; };
@@ -68,6 +69,7 @@
 		00000000000000000000006D /* LibraryRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryRepository.swift; path = App/Library/LibraryRepository.swift; sourceTree = "<group>"; };
 		00000000000000000000006E /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryView.swift; path = App/Library/LibraryView.swift; sourceTree = "<group>"; };
 		00000000000000000000006F /* LibraryPoster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryPoster.swift; path = App/Library/LibraryPoster.swift; sourceTree = "<group>"; };
+		000000000000000000000081 /* LibraryPosterCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryPosterCache.swift; path = App/Library/LibraryPosterCache.swift; sourceTree = "<group>"; };
 		000000000000000000000070 /* LibraryTitleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryTitleView.swift; path = App/Library/LibraryTitleView.swift; sourceTree = "<group>"; };
 		000000000000000000000071 /* DemoLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoLibrary.json; path = App/Library/Resources/DemoLibrary.json; sourceTree = "<group>"; };
 		000000000000000000000072 /* LibraryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryUITests.swift; path = Tests/LibraryUITests.swift; sourceTree = "<group>"; };
@@ -118,6 +120,7 @@
 				00000000000000000000006D /* LibraryRepository.swift */,
 				00000000000000000000006E /* LibraryView.swift */,
 				00000000000000000000006F /* LibraryPoster.swift */,
+				000000000000000000000081 /* LibraryPosterCache.swift */,
 				000000000000000000000070 /* LibraryTitleView.swift */,
 				000000000000000000000071 /* DemoLibrary.json */,
 				000000000000000000000072 /* LibraryUITests.swift */,
@@ -247,6 +250,7 @@
 				0000000000000000000000D8 /* DemoPrimeCatalogSource.swift in Sources */,
 				0000000000000000000000D7 /* PrimeCatalog.swift in Sources */,
 				0000000000000000000000D3 /* LibraryPoster.swift in Sources */,
+				0000000000000000000000E5 /* LibraryPosterCache.swift in Sources */,
 				0000000000000000000000D2 /* LibraryView.swift in Sources */,
 				0000000000000000000000D1 /* LibraryRepository.swift in Sources */,
 				0000000000000000000000D0 /* LibraryCatalog.swift in Sources */,

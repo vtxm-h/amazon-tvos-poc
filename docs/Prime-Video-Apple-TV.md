@@ -4,6 +4,8 @@ Stand 1. Dezember 2026. Projekt `amazon-tvos-poc`. Dokumentiert sind Quellcodean
 
 **Ein deutscher Amazon-Kauffilm lief bereits im eigenen tvOS-Player mit bewegtem Bild und Ton.** In derselben bestehenden Safari-Sitzung ließen sich zwei Amazon-Filme nacheinander im offiziellen Webplayer starten. Eine separate Kontrolle auf dem Apple TV prüfte zwei echte FairPlay-Lizenzen für öffentliche Teststreams über dieselbe Kopplung. Der fehlende Schritt für die gesamte Kaufbibliothek ist eine dauerhaft nutzbare Quelle, die der eigenen tvOS-App zu jedem ausgewählten Amazon-Film einen aktuellen Wiedergabekontext und den passenden Lizenzzugriff liefert.
 
+**Die native Geräteanmeldung und die Anzeige der echten Kaufbibliothek sind inzwischen am Apple TV bestätigt.** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200; anschließend waren die Cover sichtbar. Erneutes Laden der Cover beim Scrollen und ein fehlender Play-Button sind die aktuellen Bedienbefunde. Der neue Geräteclient hat noch keinen Amazon-Film gestartet. [Nativer Gerätelauf](evidence/2026-12-01-native-device-library-live.md)
+
 ## 1. Ziel und Messkriterien
 
 Die eigene App soll die Amazon.de-Kaufbibliothek anzeigen und einen Film aus der nativen Detailseite im vorhandenen AVFoundation-/FairPlay-Player starten. Für den Zwei-Film-Versuch sollte die bestehende Safari-Sitzung einmal gekoppelt bleiben. Beide Starts sollten vom Apple TV ausgehen und ohne erneuten Login und ohne manuelles Starten in Safari funktionieren. Der vorhandene FairPlay-Referenzbuild blieb als eigenständige App installiert.
@@ -13,6 +15,8 @@ Für jeden Test wurden sechs Dinge eigenständig bewertet. **Kontoidentität**, 
 Quellbefunde beschreiben untersuchte Revisionen. Historische Berichte anderer Projekte und Nutzerbeobachtungen sind als solche kenntlich. Live-Versuche in diesem Projekt nutzten die bereits angemeldete Safari-Sitzung im jeweils freigegebenen Umfang. Die Dokumentation enthält Dateipfade und bereinigte Testergebnisse. Zugangsdaten, signierte Medienadressen, Envelope-Werte, Schlüssel und Lizenzdaten gehören nicht in die Unterlagen.
 
 ## 2. Ausgangsbasis, eigene Anmeldung und Bibliothek
+
+Dieser Abschnitt beschreibt die Ausgangsbasis vor dem Geräteclient. Den aktuellen nativen Live-Stand enthält Abschnitt 13.
 
 - **Nativer Referenzplayer.** Der eigene AVFoundation-/FairPlay-Pfad war vor der Amazon-Untersuchung am physischen Apple TV mit geschütztem Axinom-Testmaterial und sichtbarem Bild und Ton verifiziert. `FairPlay POC` blieb als separate Referenz bei Build 1. Simulatorläufe mit einem klaren Teststream prüften zusätzlich die Bedienkette von Bibliothek und Detailansicht über den Player bis zurück zur Bibliothek. [FairPlay-Stabilisierung](FairPlay-Stabilisierung.md)
 
@@ -176,7 +180,9 @@ Der erfolgreiche Python-Referenzlauf hat Anmeldung mit Bestätigungscode, Gerät
 
 `feature/native-device-library` übernimmt diesen Ablauf in einen eigenständigen Swift-Geräteclient und verbindet ihn mit Kontoansicht und Bibliothek. Die native Anmeldung verlangt keine LWA-Client-ID-Konfiguration. Der Schlüsselbund hält die vollständige Geräte-Sitzung zusammen. Die Pagination unterstützt die tatsächlich beobachteten `yvl`-/`widgets`-Antworten mit leerem `apiPath`. Staffeln bleiben auch ohne übergeordnete Serie sichtbar. Mitgliedschaft in der Bibliothek wird getrennt von Kaufbeleg und Wiedergaberecht modelliert.
 
-Implementierung, aktueller Validierungsstand und ausführbare Mac-Schritte stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](Native-Prime-Device-Library.md). Der bisherige Live-Nachweis stammt aus dem Python-Experiment; ein nativer Login und die echte Bibliotheksanzeige auf dem Apple TV müssen mit diesem Swift-Stand noch geprüft werden. Der neue Client liefert noch keine Amazon-Wiedergabekontexte oder FairPlay-Lizenzen.
+Der anschließende [native Gerätelauf](evidence/2026-12-01-native-device-library-live.md) erreichte Registrierung und Startup mit jeweils HTTP 200 sowie eine Initial- und 22 Folgeseiten der Bibliothek mit HTTP 200. Der Nutzer bestätigte anschließend die sichtbaren Cover der echten Bibliothek auf dem Apple TV. Aus dem Clientablauf folgen die erfolgreiche DE-Zuordnung und das Speichern der Sitzung im Schlüsselbund. Eine genaue native Titelzahl, Wiederaufnahme nach App-Neustart und native Token-Erneuerung wurden in diesem Lauf nicht gesondert erfasst. Die 444 Titel oben sind das Ergebnis des Python-Referenzlaufs.
 
-Der [abschließende CI-Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) bestand unter Xcode 26.6: 79 Swift-Prüfungen, Simulatorbuild, unsignierter Gerätebuild und zwei UI-Tests. Der Konto-UI-Test verwendet eine ad hoc signierte Simulator-App, damit die reale Keychain-Abfrage mit einer App-Identität ausgeführt wird. Es wurden weder ein Amazon-Konto angemeldet noch Zugangsdaten an Amazon geschickt.
+Beim Hoch- und Herunterscrollen laden die Cover laut Nutzer erneut, und ein Play-Button fehlt. Für diesen gemeldeten Stand ist keine Korrektur des Cover-Verhaltens nachgewiesen. Der Geräteclient liefert noch keine Amazon-Wiedergabekontexte oder FairPlay-Lizenzen. Die Bibliotheksanzeige bestätigt daher keinen neuen Wiedergabestart. Implementierung, Validierungsstand und Mac-Schritte mit dem stabilen Worktree stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](Native-Prime-Device-Library.md).
+
+Der [abschließende CI-Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) bestand unter Xcode 26.6: 79 Swift-Prüfungen, Simulatorbuild, unsignierter Gerätebuild und zwei UI-Tests. Der Konto-UI-Test verwendet eine ad hoc signierte Simulator-App, damit die reale Keychain-Abfrage mit einer App-Identität ausgeführt wird. In diesem CI-Lauf wurde kein Amazon-Konto angemeldet und wurden keine Zugangsdaten an Amazon geschickt. Der native Nutzerlauf oben erfolgte separat auf dem physischen Apple TV.
 

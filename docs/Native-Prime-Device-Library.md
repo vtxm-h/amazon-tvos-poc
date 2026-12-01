@@ -31,43 +31,64 @@ Die Bibliothek liefert Mitgliedschaft, aber keine verlässlichen Kaufdaten oder 
 
 Nach Abmeldung zeigt die App die ausdrücklich bezeichnete Demobibliothek. Im angemeldeten Zustand zeigen die Prime-Reiter einen Hinweis auf den noch nicht angeschlossenen Prime-Katalog. Amazon-Wiedergabekontexte und FairPlay-Lizenzen sind in diesem Entwicklungsschritt nicht ergänzt; die vorhandenen Wiedergabetests bleiben erreichbar.
 
+## Cover beim Scrollen
+
+Der gemeldete Gerätelauf verwendete für jede Kachel ein eigenes `AsyncImage`. Die anschließende Korrektur ersetzt dies durch [LibraryPosterCache.swift](../App/Library/LibraryPosterCache.swift): Alle Kacheln und Detailansichten verwenden denselben Bildspeicher. Bereits dekodierte Cover werden beim Wiederanzeigen sofort übernommen. Gleichzeitige Anfragen für dieselbe URL teilen einen Download; das Verlassen einer Kachel bricht diesen gemeinsamen Abruf nicht ab.
+
+Der Speicher hält verkleinerte Bitmaps mit höchstens 960 Pixeln an der längsten Seite und einem Cachebudget von 64 MiB. Ein getrennter Dateicache von höchstens 128 MiB hält heruntergeladene Bilder für erneutes Anzeigen nach einer Speicherfreigabe oder einem App-Neustart vor. Ältere Dateieinträge werden bei Platzbedarf entfernt. tvOS darf diesen Cache ebenfalls freigeben. Bildabrufe verwenden keine Amazon-Kontotokens oder Login-Cookies.
+
+Die Änderung betrifft die Coveranzeige. Ein weiterer Test auf dem physischen Apple TV muss das Scrollverhalten der korrigierten Version bestätigen. Der bestehende Play-Button in `LibraryTitleView` wird erst mit einer angeschlossenen Wiedergabesitzung angezeigt; diese wird im nativen Geräteclient noch nicht erzeugt.
+
 ## Nachweise und Grenzen
 
-Der [erfolgreiche Python-Lauf](../Tools/PrimeDeviceLogin/evidence/2026-12-01-library-traversal.md) ist der bisherige Live-Nachweis: 23 Bibliotheksanfragen mit HTTP 200, 445 gelieferte Einträge, 444 verschiedene Titel, davon 372 Filme und 72 Staffeln. Der letzte Serverzustand enthielt keine nächste Seite. Dieser Befund wird nicht als bereits erfolgter nativer tvOS-Test ausgegeben.
+Der [native Gerätelauf vom 1. Dezember 2026](evidence/2026-12-01-native-device-library-live.md) bestätigt Registrierung, Startup und 23 Bibliotheksantworten mit HTTP 200: einmal `library_initial` und 22-mal `library_next`. Anschließend bestätigte der Nutzer die sichtbaren Cover der echten Bibliothek auf dem Apple TV. Aus dem Clientablauf folgt, dass die DE-Zuordnung und das Speichern der Sitzung im Schlüsselbund erfolgreich abgeschlossen wurden. Wiederaufnahme nach einem App-Neustart und native Token-Erneuerung sind damit noch nicht separat gemessen.
+
+Eine genaue Titelzahl wurde im nativen Lauf nicht protokolliert. Der getrennte [Python-Lauf](../Tools/PrimeDeviceLogin/evidence/2026-12-01-library-traversal.md) lieferte 445 Einträge und 444 verschiedene Titel auf 23 Seiten, davon 372 Filme und 72 Staffeln. Sein letzter Serverzustand enthielt keine nächste Seite. Diese Zählwerte gehören zum Python-Lauf.
+
+Zwei Bedienbefunde bleiben aus dem nativen Gerätelauf offen: Beim Hoch- und Herunterscrollen laden bereits sichtbare Cover erneut, und der Nutzer sieht keinen Play-Button. Das erneute Laden der Cover ist noch kein Nachweis wiederholter Bibliotheksabrufe. Der Geräteclient liefert derzeit Bibliotheksdaten; ein titelbezogener Amazon-Wiedergabekontext samt FairPlay-Lizenzzugriff ist noch nicht angeschlossen. Der Lauf belegt keine Korrektur des Cover-Verhaltens und keinen Amazon-Wiedergabestart.
 
 Die isolierten Swift-Prüfungen decken den Formular- und MFA-Ablauf, Registrierung, Refresh, die vorher gefundenen HTML-Fehlerinterpretationen, eine synthetische 23-Seiten-Bibliothek und den Sitzungslebenszyklus ab. Die Testdaten enthalten keine aufgezeichneten Kontodaten. Der [GitHub-Workflow](../.github/workflows/native-device-library.yml) kompiliert auf macOS, baut für tvOS-Simulator und Gerät und prüft den Anmeldedialog sowie die vorhandene Bibliotheksnavigation.
 
-Der [erfolgreiche macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) prüfte Codecommit `3c10688ba9cde8f1ff608e098c7df65b084d14b9` mit Xcode 26.6. Der Gesamtlauf war erfolgreich. Spätere reine Dokumentationsänderungen verändern diesen Code nicht.
+Der [erfolgreiche macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) prüfte den ursprünglichen Geräteclient-Codecommit `3c10688ba9cde8f1ff608e098c7df65b084d14b9` mit Xcode 26.6. Der Gesamtlauf war erfolgreich. Dieser Lauf ging der oben beschriebenen Coverkorrektur voraus.
 
 | Prüfung | Ergebnis |
 | --- | --- |
 | Bestehende Swift-Prüfungen | 61 bestanden |
 | Native Geräteauthentifizierung | 6 Prüfgruppen bestanden |
-| Native Kaufbibliothek | 5 Prüfgruppen bestanden, einschließlich 23 Seiten / 445 Einträge / 444 Titel |
+| Native Kaufbibliothek mit synthetischen Antworten | 5 Prüfgruppen bestanden, einschließlich 23 Seiten / 445 Einträge / 444 Titel |
 | Nativer Sitzungslebenszyklus | 7 Prüfgruppen bestanden, einschließlich Refresh-Rotation, Abmeldung während einer Antwort und OTP-Abbruch |
 | tvOS-Simulatorbuild | Erfolgreich kompiliert |
 | tvOS-Gerätebuild | Ohne Signierung erfolgreich kompiliert |
 | Konto- und Bibliotheks-UI | Beide Tests bestanden: native Anmeldefelder mit leerem Schlüsselbund; Grid-Navigation und Fokus nach Rückkehr aus Filmdetails |
-| Native Amazon-Anmeldung auf dem Apple TV | Noch nicht ausgeführt |
+| Native Amazon-Anmeldung auf dem Apple TV | Registrierung und Startup jeweils HTTP 200; nachfolgende Bibliotheksabrufe erfolgreich |
+| Echte Bibliothek auf dem Apple TV | 23 Bibliotheksantworten mit HTTP 200; sichtbare Cover vom Nutzer bestätigt; keine native Titelzählung |
+| Wiederaufnahme und Token-Erneuerung auf dem Apple TV | In diesem Gerätelauf nicht separat gemessen |
 
-Ein neuer Amazon-Login und die Darstellung der echten Bibliothek auf dem physischen Apple TV stehen für diesen Swift-Stand noch aus. Die aktuelle App wurde von diesem Lauf nicht auf dem Gerät installiert.
+Der CI-Lauf führte keinen Amazon-Login aus und installierte keine App auf dem physischen Apple TV. Der anschließend vom Nutzer ausgeführte Gerätelauf ist der oben verlinkte separate Live-Nachweis.
 
 Der erste unsignierte Simulator-UI-Lauf zeigte die Anmeldefelder, aber einen abweichenden Kontostatus. Für den abschließenden UI-Lauf wurde die App ad hoc signiert; danach bestand auch die Prüfung des abgemeldeten Kontozustands. Der Anwendungs-Code und seine Behandlung von Keychain-Fehlern wurden dafür nicht geändert. Die beiden ausgewählten Tests endeten am 1. Dezember 2026 mit `Executed 2 tests, with 0 failures` und `TEST SUCCEEDED`.
 
 ## Auf dem Entwicklungsmac öffnen
 
-Dieser Ablauf legt einen separaten Checkout an und lässt die vorhandenen lokalen Änderungen im bisherigen Projektverzeichnis stehen:
+Der vorhandene separate Checkout liegt unter `/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-device-library`. Zum erneuten Öffnen genügt:
+
+```bash
+cd "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-device-library" &&
+open FairPlayPOC.xcodeproj
+```
+
+Nur bei einer erstmaligen Einrichtung, wenn dieser Checkout noch nicht vorhanden ist, wird der Worktree angelegt:
 
 ```bash
 cd "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-poc" &&
 git fetch origin feature/native-device-library &&
-PRIME_NATIVE_DIR="$(mktemp -d "$HOME/Downloads/amazon-tvos-native.XXXXXX")" &&
-git worktree add --detach "$PRIME_NATIVE_DIR" FETCH_HEAD &&
-cd "$PRIME_NATIVE_DIR" &&
-open FairPlayPOC.xcodeproj
+git worktree add --detach "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-device-library" origin/feature/native-device-library &&
+open "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-device-library/FairPlayPOC.xcodeproj"
 ```
 
-In Xcode das Scheme **FairPlayPOC**, das gekoppelte Apple TV und das bereits eingerichtete Signierungsteam auswählen, dann **Run**. In der App **Amazon-Konto** öffnen, anmelden und gegebenenfalls den Bestätigungscode eingeben. Danach zur Bibliothek zurückkehren. Die eigene Bibliothek sollte unter **Filme** und **Serien** erscheinen. Die Anzahl kann sich gegenüber dem früheren Lauf ändern, wenn sich der Kontobestand geändert hat.
+Der frühere Checkout im Downloads-Verzeichnis war später als `prunable` gemeldet; die Ursache seines Dateiverlusts ist unbekannt. Die aktuelle Anleitung verwendet den vorhandenen stabilen Pfad.
+
+In Xcode das Scheme **FairPlayPOC**, das gekoppelte Apple TV und das bereits eingerichtete Signierungsteam auswählen. Apple TV aufwecken und **Run** beziehungsweise **Cmd-R** ausführen. In der App bei Bedarf **Amazon-Konto** öffnen, anmelden und den Bestätigungscode eingeben. Danach zur Bibliothek zurückkehren. Die eigene Bibliothek erscheint unter **Filme** und **Serien**. Die Anzahl kann sich gegenüber dem früheren Lauf ändern, wenn sich der Kontobestand geändert hat.
 
 Lokale Offline-Prüfung mit Xcode:
 
