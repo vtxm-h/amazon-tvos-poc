@@ -222,11 +222,10 @@ class Forms(HTMLParser):
         hidden = (parent_hidden or "hidden" in attrs or attrs.get("aria-hidden", "").lower() == "true"
                   or bool(classes & {"aok-hidden", "a-hidden", "aok-invisible"})
                   or "display:none" in style or "visibility:hidden" in style
-                  or tag in {"script", "style", "template"})
+                  or tag in {"script", "style", "template", "noscript"})
         in_error = (parent_error or attrs.get("id") in {
             "auth-error-message-box", "auth-error-message-id", "ap_error_page_message",
-            "auth-mfa-otpcode-missing-alert", "auth-mfa-otpcode-invalid-alert",
-        } or "a-alert-error" in classes)
+        })
         if tag not in self.VOID_TAGS:
             self.elements.append((tag, hidden, in_error))
         marker = " ".join(str(attrs.get(k, "")) for k in ("id", "name", "src", "action")).lower()
@@ -318,10 +317,19 @@ def login_exchange(transport, identity: Identity, email: str, password: str, ask
         if page.captcha:
             raise FlowError("login", "captcha_requires_interactive_browser")
         otp_form = next((f for f in page.forms if not f.hidden and f.controls.get("otpCode") not in (None, "hidden")), None)
-        signin_form = next((f for f in page.forms if not f.hidden and ("password" in f.controls or "email" in f.controls)), None)
+        signin_candidates = [f for f in page.forms if not f.hidden and any(
+            f.controls.get(name) not in (None, "hidden") for name in ("email", "password"))]
+        # Match the reference's signIn form before considering an email-first variant.
+        signin_form = next((f for f in signin_candidates if f.attrs.get("name") == "signIn"), None)
+        if signin_form is None:
+            signin_form = next((f for f in signin_candidates if not {"customerName", "passwordCheck"} & f.controls.keys()), None)
+        first_credential_form = signin_form is not None and not email_sent and not password_sent
         report("login_page", step="mfa" if otp_form is not None else "credentials" if signin_form is not None else "unknown",
-               visible_error="yes" if page.error_text else "no")
-        if page.error_text:
+               error_hint="yes" if page.error_text else "no",
+               phase="after_submission" if email_sent or password_sent else "before_submission")
+        # The first GET contains validation templates. As in ScriptGod, submit a
+        # usable sign-in form once before interpreting its response as rejection.
+        if page.error_text and not first_credential_form:
             report("login", amazon_message=json.dumps(visible_login_hint(page, sensitive), ensure_ascii=True))
             # Like ScriptGod: an active MFA form takes precedence over a generic error.
             if otp_form is None:

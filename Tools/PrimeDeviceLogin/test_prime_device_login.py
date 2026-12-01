@@ -115,16 +115,40 @@ class DeviceLoginChecks(unittest.TestCase):
         self.assertEqual(len(transport.requests), 2)
 
     def test_captcha_login_rejection_and_unknown_step_stop_without_retry(self):
-        cases = [("<input name='guess' id='captchacharacters'>", "captcha_requires_interactive_browser"),
-                 ("<div id='auth-error-message-box'><ul><li>rejected</li></ul></div>" + SIGNIN, "amazon_login_error"),
-                 ("<html>Approve this sign-in elsewhere.</html>", "unrecognized_login_step")]
-        for body, reason in cases:
+        cases = [(["<input name='guess' id='captchacharacters'>"], "captcha_requires_interactive_browser"),
+                 ([SIGNIN, "<div id='auth-error-message-box'><ul><li>rejected</li></ul></div>" + SIGNIN], "amazon_login_error"),
+                 (["<html>Approve this sign-in elsewhere.</html>"], "unrecognized_login_step")]
+        for bodies, reason in cases:
             with self.subTest(reason=reason):
-                transport = ScriptedTransport([(200, {}, body)])
+                transport = ScriptedTransport([(200, {}, body) for body in bodies])
                 with self.assertRaises(login.FlowError) as raised:
                     login.login_exchange(transport, login.Identity.fresh(), "email", "password", lambda: "123456")
                 self.assertEqual(raised.exception.reason, reason)
-                self.assertEqual(len(transport.requests), 1)
+                self.assertEqual(len(transport.requests), len(bodies))
+
+    def test_initial_validation_templates_reach_password_post_then_totp(self):
+        placeholders = """<noscript><div id='auth-error-message-box'>
+This site requires JavaScript to function correctly. Please enable JavaScript.</div></noscript>
+<div class='a-alert-error'>Enter your name Enter your name pronunciation</div>
+<div class='a-alert-error'>Enter your password Passwords must be at least 6 characters.</div>
+<div id='auth-mfa-otpcode-missing-alert'>Enter your code</div>"""
+        self.assertEqual(login.Forms(placeholders.encode()).error_text, [])
+        # Even a preexisting server-error hint on the initial form must not be
+        # mistaken for a rejection of credentials which have not yet been sent.
+        for extra in ("", "<div id='auth-error-message-box'>There was a problem</div>"):
+            with self.subTest(preexisting_hint=bool(extra)):
+                transport = ScriptedTransport([(200, {}, placeholders + extra + SIGNIN),
+                                              (200, {}, placeholders + MFA),
+                                              (302, {"Location": LANDING}, "")])
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    result = login.login_exchange(transport, login.Identity.fresh(), "ben@example.test", "password-secret", lambda: "123456")
+                self.assertEqual(result, "one-time-code-secret")
+                self.assertEqual([r[1] for r in transport.requests], ["GET", "POST", "POST"])
+                self.assertIn("step=mfa", output.getvalue())
+                self.assertNotIn("amazon_message", output.getvalue())
+                fields = [parse_qs(r[4].decode()) for r in transport.requests if r[4]]
+                self.assertEqual(sum("password" in f for f in fields), 1)
 
     def test_hidden_error_does_not_block_totp(self):
         for attribute in ("class='aok-hidden'", "hidden", "aria-hidden='true'", "style='display: none'", "style='visibility:hidden'"):
@@ -138,12 +162,12 @@ class DeviceLoginChecks(unittest.TestCase):
                 with contextlib.redirect_stdout(output):
                     code = login.login_exchange(transport, login.Identity.fresh(), "ben@example.test", "password-secret", lambda: "123456")
                 self.assertEqual(code, "one-time-code-secret")
-                self.assertIn("operation=login_page step=mfa visible_error=no", output.getvalue())
+                self.assertIn("operation=login_page step=mfa error_hint=no", output.getvalue())
                 self.assertNotIn("Unused error text", output.getvalue())
                 self.assertNotIn("123456", output.getvalue())
 
     def test_visible_totp_error_allows_manual_retry_and_redacts_hint(self):
-        error = "<div class='a-alert-error'>Invalid code 123456 for ben@example.test. password-secret mfa-csrf</div>"
+        error = "<div id='auth-error-message-box'>Invalid code 123456 for ben@example.test. password-secret mfa-csrf</div>"
         transport = ScriptedTransport([(200, {}, SIGNIN), (200, {}, MFA),
                                       (200, {}, error + MFA), (302, {"Location": LANDING}, "")])
         codes = iter(["123456", "654321"])
@@ -155,11 +179,11 @@ class DeviceLoginChecks(unittest.TestCase):
         for secret in ("123456", "654321", "ben@example.test", "password-secret", "mfa-csrf"):
             self.assertNotIn(secret, output.getvalue())
         # A visible login error without an active OTP form still stops before a password retry.
-        transport = ScriptedTransport([(200, {}, error + SIGNIN)])
+        transport = ScriptedTransport([(200, {}, SIGNIN), (200, {}, error + SIGNIN)])
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(login.FlowError) as raised:
             login.login_exchange(transport, login.Identity.fresh(), "ben@example.test", "password-secret", lambda: "654321")
         self.assertEqual(raised.exception.reason, "amazon_login_error")
-        self.assertEqual(len(transport.requests), 1)
+        self.assertEqual(len(transport.requests), 2)
 
     def test_registration_error_and_missing_territory_are_not_success(self):
         for response in [(400, {}, {"response": {"error": {"message": "secret server response"}}}),
