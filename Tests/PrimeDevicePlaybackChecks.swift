@@ -1,0 +1,183 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+enum PrimeDevicePlaybackChecks {
+    private struct CheckFailure: Error { let message: String }
+    private static let deviceID = String(repeating: "a", count: 32)
+
+    static func run() async throws {
+        try await referenceRequestSeparatesTrailerAndFeature()
+        try await legacyAndAppleShapesRemainDiagnostic()
+        try await resourceErrorsAndHTTPStatus()
+        try await missingIdentityAndWrongKindMakeNoRequest()
+        try await rejectsChangedDestinationAndAmbiguousAppleSet()
+        print("PASS 5 native Prime playback-resource checks with synthetic responses")
+    }
+
+    private static func referenceRequestSeparatesTrailerAndFeature() async throws {
+        let title = title()
+        let wire = try Wire(dashBody())
+        for material in [PrimeDevicePlayback.Material.feature, .trailer] {
+            let report = try await PrimeDevicePlayback().probe(for: title, material: material, deviceID: deviceID) {
+                try await wire.send($0)
+            }
+            try require(report.material == material && report.outcome == .resourcesReturned,
+                        "request material is retained in its own report")
+            try require(report.manifestFormat == .dash && !report.hasFairPlayCertificate && !report.hasFairPlayKeyIDs,
+                        "DASH resources must not be presented as FairPlay")
+        }
+        let requests = await wire.requests
+        try require(requests.count == 2, "one bounded request per selected material")
+        for (request, material) in zip(requests, ["Feature", "Trailer"]) {
+            let query = Dictionary(uniqueKeysWithValues: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+                .queryItems!.map { ($0.name, $0.value ?? "") })
+            try require(request.httpMethod == "POST" && request.httpBody == Data()
+                        && request.url?.path == "/cdp/catalog/GetPlaybackResources", "reference empty-body POST")
+            try require(query["asin"] == title.amazonCatalogID && query["videoMaterialType"] == material,
+                        "trailer uses the exact selected title ID with a distinct material")
+            try require(query["deviceID"] == deviceID && query["deviceTypeID"] == PrimeDeviceProfile.deviceType
+                        && query["marketplaceID"] == PrimeDeviceProfile.marketplaceDE, "registered DE device binding")
+            try require(query["deviceDrmOverride"] == "CENC" && query["deviceStreamingTechnologyOverride"] == "DASH"
+                        && query["deviceVideoQualityOverride"] == "HD", "unmodified reference playback profile")
+            try require(query["desiredResources"]?.contains("License") == false
+                        && request.value(forHTTPHeaderField: "Authorization") == nil,
+                        "no license request and bearer remains owned by client")
+            try require(request.url!.absoluteString.contains("%2B"), "opaque title IDs encoded once")
+        }
+        _ = try await PrimeDevicePlayback().probe(for: Self.title(kind: .episode), material: .feature, deviceID: deviceID) {
+            try await wire.send($0)
+        }
+        let episodeRequest = await wire.requests.last!
+        let episodeMaterial = URLComponents(url: episodeRequest.url!, resolvingAgainstBaseURL: false)!
+            .queryItems!.first { $0.name == "videoMaterialType" }?.value
+        try require(episodeMaterial == "Feature", "episodes retain the reference PlayerActivity material")
+    }
+
+    private static func legacyAndAppleShapesRemainDiagnostic() async throws {
+        let legacy = try Wire(["audioVideoUrls": ["avCdnUrlSets": [["avUrlInfoList": [
+            ["url": "https://media.example.invalid/legacy.mpd?private=secret-legacy"]
+        ]]]]])
+        let legacyReport = try await PrimeDevicePlayback().probe(for: title(), material: .trailer, deviceID: deviceID) {
+            try await legacy.send($0)
+        }
+        try require(legacyReport.manifestFormat == .dash, "legacy URL layout recognized")
+        let apple = try Wire([
+            "vodPlaybackUrls": ["result": ["playbackUrls": [
+                "defaultUrlSetId": "selected", "urlSets": [
+                    ["urlSetId": "other", "url": "https://media.example.invalid/other.mpd"],
+                    ["urlSetId": "selected", "url": "https://media.example.invalid/stream.m3u8?secret=private-url",
+                     "fairplayKeyIds": ["skd://private-key-id"]]
+                ]
+            ]]],
+            "fairPlayApplicationCertificate": ["result": ["encodedApplicationCertificate": "private-certificate"]],
+            "sessionization": ["sessionHandoffToken": "private-handoff"],
+            "globalParameters": ["playbackEnvelope": "private-envelope"]
+        ])
+        let report = try await PrimeDevicePlayback().probe(for: title(), material: .trailer, deviceID: deviceID) {
+            try await apple.send($0)
+        }
+        try require(report.manifestFormat == .hls && report.hasFairPlayCertificate
+                    && report.hasFairPlayKeyIDs && report.hasSessionHandoff, "Apple fields report presence only")
+        try require(!report.diagnostic.contains("private") && !report.diagnostic.contains("https")
+                    && !report.diagnostic.contains("skd"), "diagnostic must not disclose resource/session data")
+    }
+
+    private static func resourceErrorsAndHTTPStatus() async throws {
+        let cases: [([String: Any], Int, PrimeDevicePlayback.Report.Outcome)] = [
+            (["error": ["errorCode": "PRS.NoRights", "message": "private-message"]], 200, .noRights),
+            (["errorsByResource": ["PlaybackUrls": ["errorCode": "PRS.NoRights"]]], 200, .noRights),
+            (["errorsByResource": ["AudioVideoUrls": ["errorCode": "synthetic-error"]]], 200, .serviceError),
+            (dashBody(), 503, .httpError),
+            (["message": "PRS.NoRights is arbitrary response text"], 200, .unrecognizedResponse),
+            (dashBody().merging(["error": NSNull()]) { _, new in new }, 200, .resourcesReturned),
+            ([:], 200, .unrecognizedResponse)
+        ]
+        for (body, status, expected) in cases {
+            let wire = try Wire(body, status: status)
+            let report = try await PrimeDevicePlayback().probe(for: title(), material: .feature, deviceID: deviceID) {
+                try await wire.send($0)
+            }
+            try require(report.outcome == expected && report.httpStatus == status,
+                        "service result is separate from HTTP success and arbitrary strings")
+            try require(!report.diagnostic.contains("private-message"), "error text is never echoed")
+        }
+    }
+
+    private static func missingIdentityAndWrongKindMakeNoRequest() async throws {
+        let wire = try Wire(dashBody())
+        var missingID = title()
+        missingID.amazonCatalogID = nil
+        let cases: [(LibraryTitle, PrimeDevicePlayback.Material, String)] = [
+            (missingID, .trailer, deviceID), (title(kind: .season), .feature, deviceID),
+            (title(kind: .series), .trailer, deviceID), (title(), .feature, "not-a-registered-device")
+        ]
+        for (selection, material, device) in cases {
+            do {
+                _ = try await PrimeDevicePlayback().probe(for: selection, material: material, deviceID: device) {
+                    try await wire.send($0)
+                }
+                throw CheckFailure(message: "invalid playback selection was accepted")
+            } catch PrimeDevicePlayback.Failure.invalidSelection {}
+        }
+        let requests = await wire.requests
+        try require(requests.isEmpty, "invalid selection must not guess an identifier or material")
+    }
+
+    private static func rejectsChangedDestinationAndAmbiguousAppleSet() async throws {
+        let wire = try Wire(dashBody(), finalURL: URL(string: "https://atv-ps-eu.amazon.de/other-operation")!)
+        do {
+            _ = try await PrimeDevicePlayback().probe(for: title(), material: .trailer, deviceID: deviceID) {
+                try await wire.send($0)
+            }
+            throw CheckFailure(message: "changed response endpoint accepted")
+        } catch PrimeDevicePlayback.Failure.invalidResponse {}
+
+        let ambiguous = try Wire(["vodPlaybackUrls": ["result": ["playbackUrls": ["urlSets": [
+            ["urlSetId": "a", "url": "https://media.example.invalid/a.m3u8"],
+            ["urlSetId": "b", "url": "https://media.example.invalid/b.m3u8"]
+        ]]]]])
+        let report = try await PrimeDevicePlayback().probe(for: title(), material: .trailer, deviceID: deviceID) {
+            try await ambiguous.send($0)
+        }
+        try require(report.outcome == .unrecognizedResponse && report.manifestFormat == .none,
+                    "ambiguous Apple resources must not select an arbitrary URL")
+    }
+
+    private static func dashBody() -> [String: Any] {
+        ["playbackUrls": ["defaultUrlSetId": "selected", "urlSets": [
+            "selected": ["urls": ["manifest": ["url": "https://media.example.invalid/stream.mpd?private=value"]]]
+        ]]]
+    }
+
+    private static func title(kind: LibraryTitle.Kind = .movie) -> LibraryTitle {
+        LibraryTitle(id: LibraryID("fixture-playback"), kind: kind, title: "Synthetic library title",
+            originalTitle: nil, releaseYear: nil, edition: nil, synopsis: nil, durationMinutes: nil,
+            poster: nil, providerIDs: nil, parentID: nil, number: nil,
+            entitlement: .unknown, playbackAvailability: .unknown, inCustomerLibrary: true,
+            amazonCatalogID: "fixture-playback+id/=", amazonIdentifiers: ["catalogId": "fixture-playback+id/="])
+    }
+
+    private static func require(_ condition: Bool, _ message: String) throws {
+        if !condition { throw CheckFailure(message: message) }
+    }
+
+    private actor Wire {
+        private let data: Data
+        private let status: Int
+        private let finalURL: URL?
+        private(set) var requests: [URLRequest] = []
+
+        init(_ body: [String: Any], status: Int = 200, finalURL: URL? = nil) throws {
+            data = try JSONSerialization.data(withJSONObject: body)
+            self.status = status
+            self.finalURL = finalURL
+        }
+
+        func send(_ request: URLRequest) throws -> PrimeDeviceHTTPResponse {
+            requests.append(request)
+            return PrimeDeviceHTTPResponse(data: data, status: status, url: finalURL ?? request.url!)
+        }
+    }
+}

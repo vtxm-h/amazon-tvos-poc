@@ -6,6 +6,7 @@ enum PrimeDeviceClientChecks {
     private static let renewed = #"{"access_token":"renewed-access","refresh_token":"rotated-refresh","expires_in":3600}"#
     private static let library = #"{"resource":{"collectionItemList":[{"id":"fixture-movie","title":"Synthetic movie","contentType":"MOVIE"}],"paginationModel":null}}"#
     private static let detail = #"{"resource":{"title":"Synthetic movie","catalogId":"fixture-movie","synopsis":"Deutsche Testbeschreibung","releaseDate":1577836800000,"runtimeSeconds":7200}}"#
+    private static let playback = #"{"playbackUrls":{"defaultUrlSetId":"fixture","urlSets":{"fixture":{"urls":{"manifest":{"url":"https://media.example.invalid/fixture.mpd?signature=synthetic"}}}}}}"#
 
     static func run() async throws {
         try await emptyStore()
@@ -17,7 +18,9 @@ enum PrimeDeviceClientChecks {
         try await cancellingCallerEndsOTPWait()
         try await detailsReuseRegisteredSessionAndCache()
         try await detailsAfterLogoutCannotReturnAccountData()
-        print("PASS 9 native Prime-Sitzungsprüfungen mit isolierten Antworten")
+        try await playbackProbeUsesSessionAndRenewsRejectedBearer()
+        try await playbackProbeAfterLogoutCannotReturnResources()
+        print("PASS 11 native Prime-Sitzungsprüfungen mit isolierten Antworten")
     }
 
     private static func session(expired: Bool = false) -> PrimeDeviceSession {
@@ -184,6 +187,71 @@ enum PrimeDeviceClientChecks {
         let requests = await wire.requests
         try require(status == .signedOut && memory.value == nil && requests.count == 2,
                     "late detail response cannot restore session or send follow-up requests")
+    }
+
+    private static func playbackProbeUsesSessionAndRenewsRejectedBearer() async throws {
+        let original = session()
+        let memory = Memory(original)
+        let wire = Wire([
+            Reply(200, startup), Reply(401, "{}"), Reply(200, renewed),
+            Reply(200, playback), Reply(200, playback)
+        ])
+        let client = makeClient(memory, wire)
+        await client.restore()
+        let title = detailTitle()
+        let feature = try await client.probePlayback(for: title, material: .feature)
+        let trailer = try await client.probePlayback(for: title, material: .trailer)
+        let requests = await wire.requests
+        try require(requests.count == 5 && requests[2].url?.path == "/auth/token",
+                    "rejected playback bearer must renew once, preserving later trailer request")
+        try require(feature.material == .feature && trailer.material == .trailer
+                    && feature.outcome == .resourcesReturned && trailer.outcome == .resourcesReturned
+                    && feature.manifestFormat == .dash && trailer.manifestFormat == .dash,
+                    "feature and trailer receive their own diagnostic results")
+        try require(requests[1].url == requests[3].url && requests[1].httpBody == requests[3].httpBody,
+                    "401 replay must preserve the exact selected resource request")
+        try require(requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer fixture-access"
+                    && requests[3].value(forHTTPHeaderField: "Authorization") == "Bearer renewed-access"
+                    && requests[4].value(forHTTPHeaderField: "Authorization") == "Bearer renewed-access",
+                    "resource retry and later trailer both use the renewed registered bearer")
+        for (index, material) in [(1, "Feature"), (3, "Feature"), (4, "Trailer")] {
+            let request = requests[index]
+            let values = Dictionary(uniqueKeysWithValues: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+                .queryItems!.map { ($0.name, $0.value ?? "") })
+            try require(request.httpMethod == "POST" && request.httpBody == Data()
+                        && request.url?.host == "atv-ps-eu.amazon.de"
+                        && request.url?.path == "/cdp/catalog/GetPlaybackResources",
+                        "client authorizes only the concrete resource POST")
+            try require(values["deviceID"] == original.deviceID && values["asin"] == title.amazonCatalogID
+                        && values["videoMaterialType"] == material, "material and registered device survive refresh")
+        }
+        try require(memory.value?.refreshToken == "rotated-refresh" && memory.value?.deviceID == original.deviceID,
+                    "playback renewal persists rotation with its existing device registration")
+    }
+
+    private static func playbackProbeAfterLogoutCannotReturnResources() async throws {
+        let pause = Pause()
+        let memory = Memory(session())
+        let wire = Wire([Reply(200, startup), Reply(200, playback, pause: pause)])
+        let client = makeClient(memory, wire)
+        await client.restore()
+        let title = detailTitle()
+        let probe = Task { try await client.probePlayback(for: title, material: .trailer) }
+        await pause.waitUntilEntered()
+        await client.signOut()
+        await pause.release()
+        do {
+            _ = try await probe.value
+            throw Failure(message: "late playback resources were returned after logout")
+        } catch is CancellationError {}
+        do {
+            _ = try await client.probePlayback(for: title, material: .feature)
+            throw Failure(message: "new playback request was accepted while signed out")
+        } catch PrimeDeviceError.sessionExpired {}
+        let status = await client.status
+        let requests = await wire.requests
+        try require(status == .signedOut && memory.value == nil && requests.count == 2,
+                    "late resource response cannot restore session or authorize a new request")
     }
 
     private static func detailTitle() -> LibraryTitle {

@@ -11,8 +11,8 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["library-source"].label.contains("Demobibliothek"))
         XCTAssertTrue(hasFocus(first))
-        let endOfFirstRow = app.buttons["library-poster-film-kiesspur"]
-        let startOfSecondRow = app.buttons["library-poster-film-stern"]
+        let endOfFirstRow = app.buttons["library-poster-film-fenster"]
+        let startOfSecondRow = app.buttons["library-poster-film-kiesspur"]
         XCTAssertTrue(endOfFirstRow.exists)
         XCTAssertFalse(app.buttons["library-poster-film-gegend"].exists)
         XCTAssertEqual(first.frame.midY, endOfFirstRow.frame.midY, accuracy: 20)
@@ -246,9 +246,7 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(later.waitForExistence(timeout: 8))
 
         focusFirstPoster(first)
-        XCUIRemote.shared.press(.down)
-        for _ in 0..<4 where !later.hasFocus { XCUIRemote.shared.press(.right) }
-        XCTAssertTrue(hasFocus(later))
+        moveDown(to: later)
         XCUIRemote.shared.press(.select)
         let action = app.buttons["library-prime-favorite-action"]
         XCTAssertTrue(action.waitForExistence(timeout: 6))

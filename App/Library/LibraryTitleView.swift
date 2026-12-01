@@ -13,6 +13,7 @@ struct LibraryTitleView: View {
     let catalog: LibraryCatalog
     var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
     var loadDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)?
+    var checkPlayback: (@Sendable (LibraryTitle, PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report)?
     var prime: PrimeDetailPresentation?
     var childRoute: (LibraryID) -> LibraryRoute = { .title($0) }
     @Environment(\.dismiss) private var dismiss
@@ -24,11 +25,23 @@ struct LibraryTitleView: View {
     @State private var detailRetry = 0
     @State private var synopsisState: (request: SynopsisRequest, value: LibrarySynopsis?)?
     @State private var showsOriginalSynopsis = false
+    @State private var resourceRequest: ResourceRequest?
+    @State private var resourceReport: PrimeDevicePlayback.Report?
+    @State private var checkingResources = false
+    @State private var resourceCheckFailed = false
     @FocusState private var playFocused: Bool
     @FocusState private var backFocused: Bool
     @FocusState private var favoriteFocused: Bool
     @FocusState private var originalSynopsisFocused: Bool
     @FocusState private var detailRetryFocused: Bool
+    @FocusState private var featureCheckFocused: Bool
+    @FocusState private var trailerCheckFocused: Bool
+
+    private struct ResourceRequest: Hashable {
+        let id = UUID()
+        let title: LibraryID
+        let material: PrimeDevicePlayback.Material
+    }
 
     private struct DetailRequest: Hashable {
         let title: LibraryID
@@ -117,7 +130,33 @@ struct LibraryTitleView: View {
             guard !Task.isCancelled else { return }
             synopsisState = (request, presentation)
         }
-        .onChange(of: title.id) { showsOriginalSynopsis = false }
+        .task(id: resourceRequest) {
+            guard let request = resourceRequest, request.title == title.id, let checkPlayback else { return }
+            checkingResources = true
+            resourceReport = nil
+            resourceCheckFailed = false
+            defer {
+                if resourceRequest == request {
+                    checkingResources = false
+                    resourceRequest = nil
+                }
+            }
+            do {
+                let report = try await checkPlayback(title, request.material)
+                try Task.checkCancellation()
+                guard resourceRequest == request else { return }
+                resourceReport = report
+            } catch {
+                if !Task.isCancelled, resourceRequest == request { resourceCheckFailed = true }
+            }
+        }
+        .onChange(of: title.id) {
+            showsOriginalSynopsis = false
+            resourceRequest = nil
+            resourceReport = nil
+            resourceCheckFailed = false
+            checkingResources = false
+        }
     }
 
     private var metadata: some View {
@@ -191,10 +230,12 @@ struct LibraryTitleView: View {
                     } else if let issue = engine.issue {
                         Text(playbackFailure(issue))
                     }
-                } else if prime != nil || catalog.playbackSelection(for: title.id) != nil {
-                    Label("Amazon-Wiedergabe nicht verfügbar", systemImage: "play.slash")
+                } else if prime != nil || catalog.playbackSelection(for: title.id) != nil
+                            || (title.inCustomerLibrary == true && (title.kind == .movie || title.kind == .episode)) {
+                    Label("Filmstart noch nicht angebunden", systemImage: "play.slash")
                         .accessibilityIdentifier("library-playback-unavailable")
                 }
+                resourceChecks
             }
             .font(.system(size: 24))
             .foregroundStyle(LibraryStyle.muted)
@@ -209,13 +250,13 @@ struct LibraryTitleView: View {
     @ViewBuilder
     private var synopsis: some View {
         if synopsisState?.request == synopsisRequest, let presentation = synopsisState?.value {
-            if presentation.isGerman || showsOriginalSynopsis {
+            if presentation.isEnglish || showsOriginalSynopsis {
                 Text(presentation.text)
                     .font(.system(size: 27))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("library-detail-synopsis")
             }
-            if !presentation.isGerman {
+            if !presentation.isEnglish {
                 Button(showsOriginalSynopsis ? "Originalbeschreibung ausblenden" : "Originalbeschreibung anzeigen") {
                     showsOriginalSynopsis.toggle()
                 }
@@ -223,6 +264,61 @@ struct LibraryTitleView: View {
                 .focused($originalSynopsisFocused)
                 .accessibilityIdentifier("library-detail-original-synopsis")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var resourceChecks: some View {
+        if checkPlayback != nil {
+            HStack(spacing: 20) {
+                if title.kind == .movie || title.kind == .episode {
+                    Button {
+                        resourceRequest = ResourceRequest(title: title.id, material: .feature)
+                    } label: {
+                        Label("Wiedergabe prüfen", systemImage: "play.circle")
+                    }
+                    .buttonStyle(LibraryControlStyle(focused: featureCheckFocused))
+                    .focused($featureCheckFocused)
+                    .disabled(checkingResources)
+                    .accessibilityIdentifier("library-feature-check")
+                }
+                if currentDetails?.isTrailerAvailable == true && (title.kind == .movie || title.kind == .season) {
+                    Button {
+                        resourceRequest = ResourceRequest(title: title.id, material: .trailer)
+                    } label: {
+                        Label("Trailer prüfen", systemImage: "film")
+                    }
+                    .buttonStyle(LibraryControlStyle(focused: trailerCheckFocused))
+                    .focused($trailerCheckFocused)
+                    .disabled(checkingResources)
+                    .accessibilityIdentifier("library-trailer-check")
+                }
+            }
+            if checkingResources {
+                ProgressView("Amazon-Anfrage läuft …")
+            } else if let report = resourceReport {
+                Text(resourceMessage(report))
+                    .accessibilityIdentifier("library-resource-result")
+            } else if resourceCheckFailed {
+                Text("Die Wiedergabeprüfung konnte nicht abgeschlossen werden.")
+                    .accessibilityIdentifier("library-resource-result")
+            }
+        }
+    }
+
+    private func resourceMessage(_ report: PrimeDevicePlayback.Report) -> String {
+        let material = report.material == .trailer ? "Trailer" : "Film"
+        switch report.outcome {
+        case .resourcesReturned:
+            return "Amazon liefert Ressourcen für diesen \(material). Die Wiedergabe auf dem Apple TV ist noch nicht angebunden."
+        case .noRights:
+            return "Amazon meldet für diese \(material)-Anfrage keine Wiedergabeberechtigung."
+        case .httpError:
+            return "Die Amazon-Anfrage ist fehlgeschlagen (HTTP \(report.httpStatus))."
+        case .serviceError:
+            return "Amazon konnte die \(material)-Ressourcen nicht bereitstellen."
+        case .unrecognizedResponse:
+            return "Die Amazon-Antwort enthält keinen erkannten \(material)-Stream."
         }
     }
 

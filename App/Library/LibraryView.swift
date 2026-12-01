@@ -12,6 +12,7 @@ struct LibraryView: View {
     private let favoritesStore: PrimeFavoritesStore
     private let playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
     private let loadTitleDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)?
+    private let checkPlayback: (@Sendable (LibraryTitle, PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report)?
     private let loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)?
     private let accountAction: (() -> Void)?
     private let repositoryLabel: String
@@ -58,6 +59,7 @@ struct LibraryView: View {
          favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore(),
          playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil,
          loadTitleDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)? = nil,
+         checkPlayback: (@Sendable (LibraryTitle, PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report)? = nil,
          loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)? = nil,
          repositoryLabel: String = "Demobibliothek · Fiktive Titel",
          primeUnavailableMessage: String? = nil,
@@ -67,6 +69,7 @@ struct LibraryView: View {
         self.favoritesStore = favoritesStore
         self.playbackSessions = playbackSessions
         self.loadTitleDetails = loadTitleDetails
+        self.checkPlayback = checkPlayback
         self.loadPrimeDetails = loadPrimeDetails
         self.accountAction = accountAction
         self.repositoryLabel = repositoryLabel
@@ -79,7 +82,7 @@ struct LibraryView: View {
         NavigationStack(path: $path) {
             GeometryReader { geometry in
                 let width = max(1, geometry.size.width - 2 * 34)
-                let columns = max(1, min(6, Int((width + 26) / (235 + 26))))
+                let columns = max(1, min(5, Int((width + 26) / (235 + 26))))
                 VStack(alignment: .leading, spacing: 22) {
                     header
                     tabs.focusSection()
@@ -117,7 +120,7 @@ struct LibraryView: View {
                 case let .title(id):
                     if case let .ready(catalog) = state, let title = catalog[id] {
                         LibraryTitleView(title: title, catalog: catalog, playbackSessions: playbackSessions,
-                                         loadDetails: loadTitleDetails)
+                                         loadDetails: loadTitleDetails, checkPlayback: checkPlayback)
                     }
                 case let .prime(id, child):
                     if let selectedPrime, selectedPrime.id == id,
@@ -427,11 +430,11 @@ struct LibraryView: View {
             LibraryPoster(title: title)
                 .overlay {
                     RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(selected ? LibraryStyle.accent : .white.opacity(0.12), lineWidth: selected ? 4 : 1)
+                        .strokeBorder(LibraryStyle.accent.opacity(selected ? 1 : 0.20), lineWidth: selected ? 4 : 1)
                 }
                 .overlay(alignment: .topTrailing) {
                     if tile.bookmarked {
-                        Image(systemName: "bookmark.fill").foregroundStyle(.black)
+                        Image(systemName: "bookmark.fill").foregroundStyle(LibraryStyle.backgroundDeep)
                             .padding(10).background(LibraryStyle.accent, in: Circle())
                             .padding(12).accessibilityHidden(true)
                     }

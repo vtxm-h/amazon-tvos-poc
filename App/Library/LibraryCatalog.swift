@@ -107,6 +107,7 @@ struct LibraryTitleDetails: Equatable, Sendable {
     var directors: [String] = []
     var imdbRating: Double? = nil
     var imdbRatingCount: Int? = nil
+    var isTrailerAvailable: Bool? = nil
 }
 
 struct LibraryAcquisition: Decodable, Equatable, Sendable {

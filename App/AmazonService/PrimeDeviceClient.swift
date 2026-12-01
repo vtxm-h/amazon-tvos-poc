@@ -286,10 +286,39 @@ actor PrimeDeviceClient: LibraryRepository {
         detailCache[details.titleID] = (details, Date())
     }
 
-    private func authorizedGET(_ request: URLRequest, deviceID: String, operation id: UUID) async throws -> PrimeDeviceHTTPResponse {
+    func probePlayback(for title: LibraryTitle, material: PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report {
+        let id = operation
         try check(id)
-        guard let url = request.url, request.httpMethod == "GET",
+        guard status == .signedIn, let session,
+              session.marketplace == PrimeDeviceProfile.marketplaceDE else { throw PrimeDeviceError.sessionExpired }
+        let deviceID = session.deviceID
+        do {
+            let result = try await PrimeDevicePlayback().probe(for: title, material: material, deviceID: deviceID) { [weak self] request in
+                guard let self else { throw CancellationError() }
+                return try await self.authorizedRequest(request, deviceID: deviceID, operation: id)
+            }
+            try check(id)
+            print(result.diagnostic)
+            return result
+        } catch {
+            try check(id)
+            if let error = error as? PrimeDeviceError, error == .sessionExpired { failed(error, operation: id) }
+            throw error
+        }
+    }
+
+    private func authorizedGET(_ request: URLRequest, deviceID: String, operation id: UUID) async throws -> PrimeDeviceHTTPResponse {
+        guard request.httpMethod == "GET" else { throw PrimeDeviceError.unexpectedDestination }
+        return try await authorizedRequest(request, deviceID: deviceID, operation: id)
+    }
+
+    private func authorizedRequest(_ request: URLRequest, deviceID: String, operation id: UUID) async throws -> PrimeDeviceHTTPResponse {
+        try check(id)
+        guard let url = request.url,
               url.host?.lowercased() == "atv-ps-eu.amazon.de" else { throw PrimeDeviceError.unexpectedDestination }
+        let isResourceProbe = request.httpMethod == "POST" && url.path == PrimeDevicePlayback.endpoint.path
+            && request.httpBody == Data() && request.httpBodyStream == nil
+        guard request.httpMethod == "GET" || isResourceProbe else { throw PrimeDeviceError.unexpectedDestination }
         _ = try PrimeDeviceProfile.checkedURL(url, hosts: ["atv-ps-eu.amazon.de"])
         guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
             .filter({ $0.name == "deviceID" }).map(\.value) == [deviceID] else { throw PrimeDeviceError.invalidResponse }

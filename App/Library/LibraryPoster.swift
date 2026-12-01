@@ -1,15 +1,17 @@
 import SwiftUI
 
 enum LibraryStyle {
-    static let accent = Color(red: 0.98, green: 0.80, blue: 0.47)
-    static let muted = Color(red: 0.72, green: 0.77, blue: 0.83)
+    static let accent = Color(red: 0.53, green: 0.75, blue: 1.00)
+    static let muted = Color(red: 0.70, green: 0.78, blue: 0.90)
+    static let background = Color(red: 0.055, green: 0.12, blue: 0.25)
+    static let backgroundDeep = Color(red: 0.02, green: 0.045, blue: 0.11)
 }
 
 extension View {
     func libraryBackdrop() -> some View {
         foregroundStyle(.white)
             .background {
-                LinearGradient(colors: [Color(red: 0.11, green: 0.15, blue: 0.21), Color(red: 0.04, green: 0.06, blue: 0.09)],
+                LinearGradient(colors: [LibraryStyle.background, LibraryStyle.backgroundDeep],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                     .ignoresSafeArea()
             }
@@ -26,9 +28,9 @@ struct LibraryControlStyle: ButtonStyle {
             .font(.system(size: 24, weight: .semibold))
             .padding(.horizontal, 22)
             .frame(height: 52)
-            .foregroundStyle(focused ? Color.black : .white)
-            .background(focused ? LibraryStyle.accent : .white.opacity(selected ? 0.18 : 0.08), in: Capsule())
-            .overlay { Capsule().strokeBorder(.white.opacity(selected && !focused ? 0.52 : 0.12)) }
+            .foregroundStyle(focused ? LibraryStyle.backgroundDeep : .white)
+            .background(focused ? LibraryStyle.accent : LibraryStyle.accent.opacity(selected ? 0.24 : 0.10), in: Capsule())
+            .overlay { Capsule().strokeBorder(LibraryStyle.accent.opacity(selected && !focused ? 0.75 : 0.20)) }
     }
 }
 
@@ -108,7 +110,7 @@ struct LibraryPoster: View {
         case .moss: return (Color(red: 0.28, green: 0.47, blue: 0.28), Color(red: 0.13, green: 0.22, blue: 0.20), .yellow)
         case .violet: return (Color(red: 0.48, green: 0.31, blue: 0.60), Color(red: 0.22, green: 0.16, blue: 0.32), .pink)
         case .frost: return (Color(red: 0.30, green: 0.49, blue: 0.63), Color(red: 0.14, green: 0.22, blue: 0.31), .cyan)
-        case nil: return (Color(red: 0.23, green: 0.28, blue: 0.35), Color(red: 0.13, green: 0.17, blue: 0.24), .clear)
+        case nil: return (LibraryStyle.background, LibraryStyle.backgroundDeep, .clear)
         }
     }
 }

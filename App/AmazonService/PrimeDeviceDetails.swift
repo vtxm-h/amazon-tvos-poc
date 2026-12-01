@@ -30,7 +30,7 @@ struct PrimeDeviceDetails: Sendable {
             "deviceTypeID": PrimeDeviceProfile.deviceType, "deviceID": deviceID,
             "firmware": "fmw:22-app:3.0.351.3955", "softwareVersion": "351", "priorityLevel": "2",
             "format": "json", "featureScheme": "mobile-android-features-v13-hdr", "version": "1",
-            "screenWidth": "sw1600dp", "osLocale": "de_DE", "uxLocale": "de_DE", "supportsPKMZ": "false",
+            "screenWidth": "sw1600dp", "osLocale": "en_US", "uxLocale": "en_US", "supportsPKMZ": "false",
             "isLiveEventsV2OverrideEnabled": "true", "swiftPriorityLevel": "critical", "supportsCategories": "true",
             "itemId": itemID, "capabilities": ""
         ]
@@ -41,7 +41,7 @@ struct PrimeDeviceDetails: Sendable {
         request.httpMethod = "GET"
         for (key, value) in PrimeDeviceProfile.baseHeaders { request.setValue(value, forHTTPHeaderField: key) }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("de-DE,de;q=0.9", forHTTPHeaderField: "Accept-Language")
+        request.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
         let response = try await send(request)
         try Task.checkCancellation()
         _ = try PrimeDeviceProfile.checkedURL(response.url, hosts: ["atv-ps-eu.amazon.de"])
@@ -70,6 +70,10 @@ struct PrimeDeviceDetails: Sendable {
         result.directors = Self.strings(data["directors"])
         if let rating = Self.number(data["imdbRating"]), rating > 0, rating <= 10 { result.imdbRating = rating }
         result.imdbRatingCount = Self.integer(data["imdbRatingCount"], range: 0...1_000_000_000)
+        if let available = data["isTrailerAvailable"] as? NSNumber,
+           CFGetTypeID(available) == CFBooleanGetTypeID() {
+            result.isTrailerAvailable = available.boolValue
+        }
         return result
     }
 

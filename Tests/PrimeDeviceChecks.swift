@@ -19,6 +19,8 @@ struct PrimeDeviceChecks {
             try await PrimeDeviceClientChecks.run()
             progress("RUN native Prime detail fixtures")
             try await PrimeDeviceDetailsChecks.run()
+            progress("RUN native Prime playback resource fixtures")
+            try await PrimeDevicePlaybackChecks.run()
             progress("RUN local synopsis language checks")
             try LibrarySynopsisChecks.run()
         } catch {
