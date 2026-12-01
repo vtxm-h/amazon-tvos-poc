@@ -7,8 +7,9 @@ import FoundationNetworking
 /// Request fields and URL shapes follow ScriptGod 01d93d5's
 /// AmazonApiService.getPlaybackInfo / extractManifestUrl and PlaybackQuality.HD.
 /// See Tools/PrimeDeviceLogin/SCRIPTGOD_LICENSE.txt.
-/// This request selects the reference DASH/CENC profile. Its result is diagnostic,
-/// not an AVFoundation context or evidence of a successful FairPlay license.
+/// The reference profile is DASH/CENC. The HLS/FAIRPLAY override is an explicit
+/// experiment with the same registered device, not a recovered Apple request.
+/// Neither result is an AVFoundation context or evidence of a FairPlay license.
 struct PrimeDevicePlayback: Sendable {
     enum Material: String, Hashable, Sendable {
         // PlayerActivity's default is Feature for films and episodes alike.
@@ -18,6 +19,14 @@ struct PrimeDevicePlayback: Sendable {
     enum Failure: String, Error, Equatable, Sendable {
         case invalidSelection = "invalid_playback_selection"
         case invalidResponse = "invalid_playback_response"
+    }
+
+    enum Profile: String, Equatable, Sendable {
+        case scriptGodDASH = "scriptgod_dash"
+        case appleHLSExperiment = "apple_hls_experiment"
+
+        var streamingTechnology: String { self == .scriptGodDASH ? "DASH" : "HLS" }
+        var drm: String { self == .scriptGodDASH ? "CENC" : "FAIRPLAY" }
     }
 
     struct Report: Equatable, Sendable {
@@ -34,6 +43,7 @@ struct PrimeDevicePlayback: Sendable {
         }
 
         let material: Material
+        let requestedProfile: Profile
         let httpStatus: Int
         let outcome: Outcome
         let manifestFormat: ManifestFormat
@@ -44,8 +54,41 @@ struct PrimeDevicePlayback: Sendable {
         /// Fixed vocabulary only: never includes server strings, URLs or token values.
         var diagnostic: String {
             "prime_playback material=\(material.rawValue) http=\(httpStatus) result=\(outcome.rawValue)"
+                + " requested_profile=\(requestedProfile.rawValue)"
                 + " manifest=\(manifestFormat.rawValue) fairplay_certificate=\(hasFairPlayCertificate)"
                 + " fairplay_keys=\(hasFairPlayKeyIDs) session_handoff=\(hasSessionHandoff)"
+        }
+
+        var summary: String {
+            let material = self.material == .trailer ? "Trailer" : "Film"
+            switch outcome {
+            case .resourcesReturned:
+                switch manifestFormat {
+                case .hls:
+                    return "Amazon liefert HLS für diesen \(material). Der FairPlay-Lizenzanschluss ist noch offen."
+                case .dash:
+                    return requestedProfile == .appleHLSExperiment
+                        ? "Amazon liefert trotz HLS-Anfrage einen DASH-Stream für diesen \(material)."
+                        : "Amazon liefert DASH-Ressourcen für diesen \(material)."
+                case .other, .none:
+                    return "Amazon liefert für diesen \(material) kein erkanntes HLS-Format."
+                }
+            case .noRights:
+                return "Amazon meldet für diese \(material)-Anfrage keine Wiedergabeberechtigung."
+            case .httpError:
+                return "Die Amazon-Anfrage ist fehlgeschlagen (HTTP \(httpStatus))."
+            case .serviceError:
+                return "Amazon konnte die \(material)-Ressourcen nicht bereitstellen."
+            case .unrecognizedResponse:
+                return "Die Amazon-Antwort enthält keinen erkannten \(material)-Stream."
+            }
+        }
+
+        var details: String {
+            "HTTP \(httpStatus) · Format: \(manifestFormat.rawValue.uppercased())"
+                + " · FairPlay-Zertifikat: \(hasFairPlayCertificate ? "ja" : "nein")"
+                + " · Schlüsselkennungen: \(hasFairPlayKeyIDs ? "ja" : "nein")"
+                + " · Sitzungshandoff: \(hasSessionHandoff ? "ja" : "nein")"
         }
     }
 
@@ -55,6 +98,7 @@ struct PrimeDevicePlayback: Sendable {
         for title: LibraryTitle,
         material: Material,
         deviceID: String,
+        profile: Profile = .scriptGodDASH,
         send: @Sendable (URLRequest) async throws -> PrimeDeviceHTTPResponse
     ) async throws -> Report {
         try Task.checkCancellation()
@@ -71,7 +115,7 @@ struct PrimeDevicePlayback: Sendable {
             "firmware": "1", "deviceID": deviceID, "marketplaceID": PrimeDeviceProfile.marketplaceDE,
             "format": "json", "version": "2", "gascEnabled": "true",
             "resourceUsage": "ImmediateConsumption", "consumptionType": "Streaming",
-            "deviceDrmOverride": "CENC", "deviceStreamingTechnologyOverride": "DASH",
+            "deviceDrmOverride": profile.drm, "deviceStreamingTechnologyOverride": profile.streamingTechnology,
             "deviceProtocolOverride": "Https", "deviceBitrateAdaptationsOverride": "CVBR,CBR",
             "audioTrackId": "all", "languageFeature": "MLFv2", "videoMaterialType": material.rawValue,
             "desiredResources": "PlaybackUrls,SubtitleUrls,ForcedNarratives,TransitionTimecodes,TrickplayUrls",
@@ -92,10 +136,10 @@ struct PrimeDevicePlayback: Sendable {
         guard response.url.path == Self.endpoint.path, response.url.fragment == nil,
               response.data.count <= 4 * 1_024 * 1_024,
               (100...599).contains(response.status) else { throw Failure.invalidResponse }
-        return Self.report(response, material: material)
+        return Self.report(response, material: material, profile: profile)
     }
 
-    private static func report(_ response: PrimeDeviceHTTPResponse, material: Material) -> Report {
+    private static func report(_ response: PrimeDeviceHTTPResponse, material: Material, profile: Profile) -> Report {
         let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any] ?? [:]
         let playback = root["playbackUrls"] as? [String: Any]
         let sets = playback?["urlSets"] as? [String: [String: Any]]
@@ -144,7 +188,7 @@ struct PrimeDevicePlayback: Sendable {
         let certificate = (root["fairPlayApplicationCertificate"] as? [String: Any])?["result"] as? [String: Any]
         let keyIDs = appleSet?["fairplayKeyIds"] as? [String] ?? []
         let session = root["sessionization"] as? [String: Any]
-        return Report(material: material, httpStatus: response.status, outcome: outcome, manifestFormat: format,
+        return Report(material: material, requestedProfile: profile, httpStatus: response.status, outcome: outcome, manifestFormat: format,
             hasFairPlayCertificate: nonempty(certificate?["encodedApplicationCertificate"]) != nil,
             hasFairPlayKeyIDs: keyIDs.contains { nonempty($0) != nil },
             hasSessionHandoff: nonempty(session?["sessionHandoffToken"]) != nil)

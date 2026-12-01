@@ -205,6 +205,7 @@ enum PrimeDeviceClientChecks {
         try require(requests.count == 5 && requests[2].url?.path == "/auth/token",
                     "rejected playback bearer must renew once, preserving later trailer request")
         try require(feature.material == .feature && trailer.material == .trailer
+                    && feature.requestedProfile == .appleHLSExperiment && trailer.requestedProfile == .appleHLSExperiment
                     && feature.outcome == .resourcesReturned && trailer.outcome == .resourcesReturned
                     && feature.manifestFormat == .dash && trailer.manifestFormat == .dash,
                     "feature and trailer receive their own diagnostic results")
@@ -224,6 +225,9 @@ enum PrimeDeviceClientChecks {
                         "client authorizes only the concrete resource POST")
             try require(values["deviceID"] == original.deviceID && values["asin"] == title.amazonCatalogID
                         && values["videoMaterialType"] == material, "material and registered device survive refresh")
+            try require(values["deviceDrmOverride"] == "FAIRPLAY" && values["deviceStreamingTechnologyOverride"] == "HLS"
+                        && values["deviceTypeID"] == PrimeDeviceProfile.deviceType,
+                        "native format attempt uses the current device identity, including after refresh")
         }
         try require(memory.value?.refreshToken == "rotated-refresh" && memory.value?.deviceID == original.deviceID,
                     "playback renewal persists rotation with its existing device registration")

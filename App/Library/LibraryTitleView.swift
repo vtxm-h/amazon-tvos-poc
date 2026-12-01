@@ -276,7 +276,7 @@ struct LibraryTitleView: View {
                     Button {
                         requestResources(.feature)
                     } label: {
-                        Label("Wiedergabe prüfen", systemImage: "play.circle")
+                        Label("Apple-Wiedergabe prüfen", systemImage: "play.circle")
                     }
                     .buttonStyle(LibraryControlStyle(focused: featureCheckFocused))
                     .focused($featureCheckFocused)
@@ -286,7 +286,7 @@ struct LibraryTitleView: View {
                     Button {
                         requestResources(.trailer)
                     } label: {
-                        Label("Trailer prüfen", systemImage: "film")
+                        Label("Apple-Trailer prüfen", systemImage: "film")
                     }
                     .buttonStyle(LibraryControlStyle(focused: trailerCheckFocused))
                     .focused($trailerCheckFocused)
@@ -296,8 +296,11 @@ struct LibraryTitleView: View {
             if checkingResources {
                 ProgressView("Amazon-Anfrage läuft …")
             } else if let report = resourceReport {
-                Text(resourceMessage(report))
+                Text(report.summary)
                     .accessibilityIdentifier("library-resource-result")
+                Text(report.details)
+                    .font(.system(size: 21))
+                    .accessibilityIdentifier("library-resource-details")
             } else if resourceCheckFailed {
                 Text("Die Wiedergabeprüfung konnte nicht abgeschlossen werden.")
                     .accessibilityIdentifier("library-resource-result")
@@ -310,22 +313,6 @@ struct LibraryTitleView: View {
         // button would send focus away; the pending request rejects repeat input.
         guard resourceRequest == nil else { return }
         resourceRequest = ResourceRequest(title: title.id, material: material)
-    }
-
-    private func resourceMessage(_ report: PrimeDevicePlayback.Report) -> String {
-        let material = report.material == .trailer ? "Trailer" : "Film"
-        switch report.outcome {
-        case .resourcesReturned:
-            return "Amazon liefert Ressourcen für diesen \(material). Die Wiedergabe auf dem Apple TV ist noch nicht angebunden."
-        case .noRights:
-            return "Amazon meldet für diese \(material)-Anfrage keine Wiedergabeberechtigung."
-        case .httpError:
-            return "Die Amazon-Anfrage ist fehlgeschlagen (HTTP \(report.httpStatus))."
-        case .serviceError:
-            return "Amazon konnte die \(material)-Ressourcen nicht bereitstellen."
-        case .unrecognizedResponse:
-            return "Die Amazon-Antwort enthält keinen erkannten \(material)-Stream."
-        }
     }
 
     private func extendedMetadata(_ details: LibraryTitleDetails) -> some View {

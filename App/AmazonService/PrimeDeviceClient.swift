@@ -293,7 +293,9 @@ actor PrimeDeviceClient: LibraryRepository {
               session.marketplace == PrimeDeviceProfile.marketplaceDE else { throw PrimeDeviceError.sessionExpired }
         let deviceID = session.deviceID
         do {
-            let result = try await PrimeDevicePlayback().probe(for: title, material: material, deviceID: deviceID) { [weak self] request in
+            let result = try await PrimeDevicePlayback().probe(
+                for: title, material: material, deviceID: deviceID, profile: .appleHLSExperiment
+            ) { [weak self] request in
                 guard let self else { throw CancellationError() }
                 return try await self.authorizedRequest(request, deviceID: deviceID, operation: id)
             }

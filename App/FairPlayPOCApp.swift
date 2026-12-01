@@ -120,7 +120,7 @@ private enum LibraryDetailUITestFixture {
         // Keep the request asynchronous so UI tests cover focus after its loading state.
         try await Task.sleep(nanoseconds: 250_000_000)
         return PrimeDevicePlayback.Report(
-            material: material, httpStatus: 200,
+            material: material, requestedProfile: .appleHLSExperiment, httpStatus: 200,
             outcome: material == .trailer ? .resourcesReturned : .noRights,
             manifestFormat: material == .trailer ? .hls : .none,
             hasFairPlayCertificate: false, hasFairPlayKeyIDs: false, hasSessionHandoff: false

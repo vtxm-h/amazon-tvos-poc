@@ -67,7 +67,8 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(hasFocus(trailer))
         remote.press(.select)
         let result = app.staticTexts["library-resource-result"]
-        XCTAssertTrue(waitFor(result, "Ressourcen für diesen Trailer"))
+        XCTAssertTrue(waitFor(result, "HLS für diesen Trailer"))
+        XCTAssertTrue(app.staticTexts["library-resource-details"].label.contains("Format: HLS"))
         XCTAssertTrue(hasFocus(trailer), "The trailer action must retain focus after its asynchronous check")
 
         remote.press(.left)

@@ -9,11 +9,47 @@ enum PrimeDevicePlaybackChecks {
 
     static func run() async throws {
         try await referenceRequestSeparatesTrailerAndFeature()
+        try await appleOverrideRetainsDeviceAndReportsActualFormat()
         try await legacyAndAppleShapesRemainDiagnostic()
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
-        print("PASS 5 native Prime playback-resource checks with synthetic responses")
+        print("PASS 6 native Prime playback-resource checks with synthetic responses")
+    }
+
+    private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
+        let wire = try Wire(dashBody())
+        let reference = try await PrimeDevicePlayback().probe(for: title(), material: .feature, deviceID: deviceID) {
+            try await wire.send($0)
+        }
+        let apple = try await PrimeDevicePlayback().probe(
+            for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSExperiment
+        ) { try await wire.send($0) }
+        let requests = await wire.requests
+        let queries = requests.map { request in
+            Dictionary(uniqueKeysWithValues: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+                .queryItems!.map { ($0.name, $0.value ?? "") })
+        }
+        let changed = Set(queries[0].keys.filter { queries[0][$0] != queries[1][$0] })
+        try require(changed == ["deviceDrmOverride", "deviceStreamingTechnologyOverride"],
+                    "the experiment must retain the actual registered device, title and resource selection")
+        try require(queries[1]["deviceDrmOverride"] == "FAIRPLAY"
+                    && queries[1]["deviceStreamingTechnologyOverride"] == "HLS", "explicit experimental format override")
+        try require(reference.requestedProfile == .scriptGodDASH && apple.requestedProfile == .appleHLSExperiment,
+                    "requested profile is retained independently from the answer")
+        try require(apple.manifestFormat == .dash && apple.summary.contains("trotz HLS-Anfrage einen DASH-Stream")
+                    && apple.diagnostic.contains("requested_profile=apple_hls_experiment"),
+                    "a successful HTTP answer must not pretend the requested format was delivered")
+        try require(!apple.details.contains("private") && !apple.details.contains("https"),
+                    "on-screen diagnostics cannot expose media addresses or tokens")
+
+        let rejected = try Wire(["error": ["errorCode": "synthetic-invalid-override"]], status: 400)
+        let report = try await PrimeDevicePlayback().probe(
+            for: title(), material: .trailer, deviceID: deviceID, profile: .appleHLSExperiment
+        ) { try await rejected.send($0) }
+        let attempts = await rejected.requests
+        try require(report.outcome == .httpError && report.summary.contains("HTTP 400") && attempts.count == 1,
+                    "an experimental rejection is reported without automatic profile guessing or fallback requests")
     }
 
     private static func referenceRequestSeparatesTrailerAndFeature() async throws {
