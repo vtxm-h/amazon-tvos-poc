@@ -178,3 +178,5 @@ Der erfolgreiche Python-Referenzlauf hat Anmeldung mit Bestätigungscode, Gerät
 
 Implementierung, aktueller Validierungsstand und ausführbare Mac-Schritte stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](Native-Prime-Device-Library.md). Der bisherige Live-Nachweis stammt aus dem Python-Experiment; ein nativer Login und die echte Bibliotheksanzeige auf dem Apple TV müssen mit diesem Swift-Stand noch geprüft werden. Der neue Client liefert noch keine Amazon-Wiedergabekontexte oder FairPlay-Lizenzen.
 
+Der [abschließende CI-Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) bestand unter Xcode 26.6: 79 Swift-Prüfungen, Simulatorbuild, unsignierter Gerätebuild und zwei UI-Tests. Der Konto-UI-Test verwendet eine ad hoc signierte Simulator-App, damit die reale Keychain-Abfrage mit einer App-Identität ausgeführt wird. Es wurden weder ein Amazon-Konto angemeldet noch Zugangsdaten an Amazon geschickt.
+

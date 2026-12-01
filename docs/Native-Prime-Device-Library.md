@@ -37,7 +37,22 @@ Der [erfolgreiche Python-Lauf](../Tools/PrimeDeviceLogin/evidence/2026-12-01-lib
 
 Die isolierten Swift-Prüfungen decken den Formular- und MFA-Ablauf, Registrierung, Refresh, die vorher gefundenen HTML-Fehlerinterpretationen, eine synthetische 23-Seiten-Bibliothek und den Sitzungslebenszyklus ab. Die Testdaten enthalten keine aufgezeichneten Kontodaten. Der [GitHub-Workflow](../.github/workflows/native-device-library.yml) kompiliert auf macOS, baut für tvOS-Simulator und Gerät und prüft den Anmeldedialog sowie die vorhandene Bibliotheksnavigation.
 
-Der aktuelle Compiler- und Simulatorbefund wird nach dem CI-Lauf ergänzt. Ein neuer Amazon-Login und die Darstellung der echten Bibliothek auf dem physischen Apple TV stehen für diesen Swift-Stand noch aus.
+Der [erfolgreiche macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) prüfte Codecommit `3c10688ba9cde8f1ff608e098c7df65b084d14b9` mit Xcode 26.6. Der Gesamtlauf war erfolgreich. Spätere reine Dokumentationsänderungen verändern diesen Code nicht.
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Bestehende Swift-Prüfungen | 61 bestanden |
+| Native Geräteauthentifizierung | 6 Prüfgruppen bestanden |
+| Native Kaufbibliothek | 5 Prüfgruppen bestanden, einschließlich 23 Seiten / 445 Einträge / 444 Titel |
+| Nativer Sitzungslebenszyklus | 7 Prüfgruppen bestanden, einschließlich Refresh-Rotation, Abmeldung während einer Antwort und OTP-Abbruch |
+| tvOS-Simulatorbuild | Erfolgreich kompiliert |
+| tvOS-Gerätebuild | Ohne Signierung erfolgreich kompiliert |
+| Konto- und Bibliotheks-UI | Beide Tests bestanden: native Anmeldefelder mit leerem Schlüsselbund; Grid-Navigation und Fokus nach Rückkehr aus Filmdetails |
+| Native Amazon-Anmeldung auf dem Apple TV | Noch nicht ausgeführt |
+
+Ein neuer Amazon-Login und die Darstellung der echten Bibliothek auf dem physischen Apple TV stehen für diesen Swift-Stand noch aus. Die aktuelle App wurde von diesem Lauf nicht auf dem Gerät installiert.
+
+Der erste unsignierte Simulator-UI-Lauf zeigte die Anmeldefelder, aber einen abweichenden Kontostatus. Für den abschließenden UI-Lauf wurde die App ad hoc signiert; danach bestand auch die Prüfung des abgemeldeten Kontozustands. Der Anwendungs-Code und seine Behandlung von Keychain-Fehlern wurden dafür nicht geändert. Die beiden ausgewählten Tests endeten am 1. Dezember 2026 mit `Executed 2 tests, with 0 failures` und `TEST SUCCEEDED`.
 
 ## Auf dem Entwicklungsmac öffnen
 
