@@ -10,7 +10,7 @@
       "poster": "dusk",
       "entitlement": "unknown",
       "playbackAvailability": "unknown",
-      "primeVideoURL": "https://www.primevideo.com/detail/0NW4P371MNSJ4Q6JS5KVBIDW8Q"
+      "primeVideoURL": "https://app.primevideo.com/detail?gti=amzn1.dv.gti.9392c069-96f9-421b-ac7a-275308e1327a"
     }
   ],
   "acquisitions": [{"id": "test-purchase", "titleID": "prime-video-linktest-film", "kind": "purchase"}]
