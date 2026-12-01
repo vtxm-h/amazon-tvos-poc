@@ -2,7 +2,7 @@
 
 Stand: 1. Dezember 2026. Branch: `feature/native-device-library`.
 
-**Aktuelle Oberfläche:** maximal fünf Kacheln pro Reihe, dunkelblaue Grundfarben und englische Beschreibungen. Der Geräteclient ergänzt getrennte Ressourcenprüfungen für Film und Trailer; ein Film- oder Trailerstart ist damit noch nicht implementiert. [Umfang, Quellen und Prüfung](evidence/2026-12-01-blue-english-playback-probes.md)
+**Aktuelle Oberfläche:** maximal fünf Kacheln pro Reihe und dunkelblaue Grundfarben, beides vom Nutzer am Apple TV bestätigt. Englische Beschreibungen werden bevorzugt; ein vorhandener Originaltext erscheint sofort als Ersatz. Die Film-/Trailer-Prüftasten stehen nun direkt unter Zurück, damit sie auch bei langen Beschreibungen mit der Fernbedienung erreichbar bleiben. Ein Film- oder Trailerstart ist damit noch nicht implementiert. [Korrektur und Bedienungstest](evidence/2026-12-01-detail-focus-and-synopsis.md)
 
 **Aktuelle Nachbesserung: Covercache v2 und zusätzliche Titeldetails.** Zwei öffentlich abrufbare Bilder aus dem Nutzerprotokoll sind beide Hochkantbilder im Verhältnis 3:4 und jeweils rund 5 MB groß. Die aktuelle Umsetzung verwendet passende kleinere Bildvarianten, zeigt das vollständige Bild ohne Beschnitt und lädt zusätzliche Metadaten erst beim Öffnen eines Titels. Für Codecommit `5786c3b` bestanden [98 Swift-Prüfungen, beide tvOS-Builds und zwei Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46741663176). Der Test dieser Nachbesserung auf dem physischen Apple TV steht aus. [Messwerte und Umfang](evidence/2026-12-01-artwork-and-details.md)
 
@@ -55,7 +55,7 @@ Beim Öffnen einer Detailseite lädt [PrimeDeviceDetails.swift](../App/AmazonSer
 
 Der Nutzer änderte die Sprachpräferenz nach dem Lesen der deutschen Texte ausdrücklich auf Englisch. Detailrequests verwenden jetzt `osLocale=en_US`, `uxLocale=en_US` und `Accept-Language: en-US,en;q=0.9`. Bibliotheksrequests bleiben auf `de_DE`, damit die vorhandenen deutschen Titelbezeichnungen erhalten bleiben; der Detailparser ersetzt den Bibliothekstitel nicht durch den lokalisierten Rückgabetitel. Beide Anfragen bleiben beim deutschen Diensthost und Marktplatz.
 
-[LibrarySynopsis.swift](../App/Library/LibrarySynopsis.swift) bevorzugt einen verlässlich englischen Detailtext, andernfalls einen entsprechenden Bibliothekstext. Andere oder zu kurze, uneindeutige Originaltexte bleiben über **Originalbeschreibung anzeigen** erreichbar. Es findet keine automatische Übersetzung und keine Änderung der Amazon-Kontosprache statt. Eine englische Requestsprache garantiert nicht für jeden Titel einen englischen Antworttext.
+[LibrarySynopsis.swift](../App/Library/LibrarySynopsis.swift) bevorzugt einen verlässlich englischen Detailtext, andernfalls einen entsprechenden Bibliothekstext. Ist kein englischer Text verfügbar, erscheint der vorhandene Originaltext sofort, auch wenn er deutsch oder sprachlich uneindeutig ist. Ein zusätzlicher Aufklapp-Button ist dafür nicht mehr erforderlich. Es findet keine automatische Übersetzung und keine Änderung der Amazon-Kontosprache statt. Eine englische Requestsprache garantiert nicht für jeden Titel einen englischen Antworttext.
 
 ## Film und Trailer prüfen
 
@@ -112,6 +112,10 @@ Der CI-Lauf verwendete isolierte Antworten und führte keinen Amazon-Kontologin 
 ### Prüfung der Oberfläche, Sprache und Ressourcenchecks
 
 Für `f85b53fccb49e4066ad7600f349d1be231ff8014` bestanden im [abschließenden macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46750704882) unter Xcode 26.6 alle 106 Swift-Prüfungen, Simulator- und Gerätebuild sowie beide UI-Tests. Der vorherige Navigationstest hatte gleiche Kartenmittelpunkte vorausgesetzt; die Korrektur prüft entsprechend der Rasterausrichtung die Oberkanten. Die Navigation in die zweite Zeile und die Fokuswiederherstellung nach Filmdetails bestanden. Die separat lokal ausgeführten Python-Prüfungen des Sichtbarkeitsdiagnosebefehls bestanden mit 35 von 35 Fällen. [Umfang und Ergebnisse](evidence/2026-12-01-blue-english-playback-probes.md#prüfung)
+
+### Prüfung der Detailkorrektur
+
+Für `e2d6dbbbad3389e3015f653d20ef1c7b97a81b5c` bestanden [106 Swift-Prüfungen, beide tvOS-Builds und vier UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46756235460) unter Xcode 26.6. Die zwei zusätzlichen Fälle prüfen den Fernbedienungsweg zu Film-/Trailer-Prüftasten bei langer deutscher Beschreibung, den Fokus nach den asynchronen Prüfungen und die englische Präferenz bei unverändert deutschem Filmtitel. Die Testdaten sind lokal; ein neuer Amazon-Gerätetest war nicht Teil dieses Laufs. [Details](evidence/2026-12-01-detail-focus-and-synopsis.md)
 
 ## Auf dem Entwicklungsmac öffnen
 

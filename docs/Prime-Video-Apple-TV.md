@@ -6,7 +6,7 @@ Stand 1. Dezember 2026. Projekt `amazon-tvos-poc`. Dokumentiert sind Quellcodean
 
 **Die native Geräteanmeldung und die Anzeige der echten Kaufbibliothek sind inzwischen am Apple TV bestätigt.** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200; anschließend waren die Cover sichtbar. Der neue Geräteclient hat noch keinen Amazon-Film gestartet. [Nativer Gerätelauf](evidence/2026-12-01-native-device-library-live.md)
 
-**Aktuelle Nachbesserung: fünf Kacheln pro Reihe, Dunkelblau und englische Beschreibungen.** Der Nutzer hat die vorige deutsche Sprachpräferenz ausdrücklich geändert. Covercache v2 und zusätzliche Metadaten bleiben erhalten. Neue Aktionen prüfen Film- beziehungsweise Trailerressourcen über die registrierte Gerätesitzung; sie starten noch kein Video. Für ausgeblendete Käufe steht ein gezielter Bibliotheksvergleich bereit. Filmstart, automatische Ausblendung und Basis-Prime-Katalog bleiben offen. [Aktueller Umfang und Prüfstand](evidence/2026-12-01-blue-english-playback-probes.md)
+**Aktuelle Nachbesserung: erreichbare Detailaktionen und direkt sichtbare Ersatzbeschreibungen.** Der Nutzer hat Dunkelblau und fünf Kacheln pro Reihe am Apple TV bestätigt. Englisch bleibt für Beschreibungen bevorzugt; ein vorhandener deutscher Originaltext erscheint sofort. Nach gemeldetem Fokusstillstand stehen die Film-/Trailer-Prüftasten nun in einer eigenen Zeile unter Zurück. Sie starten weiterhin noch kein Video. Filmstart, automatische Ausblendung und Basis-Prime-Katalog bleiben offen. [Korrektur und Bedienungstest](evidence/2026-12-01-detail-focus-and-synopsis.md)
 
 ## 1. Ziel und Messkriterien
 
@@ -220,3 +220,14 @@ Als konkret ausgeblendeten Kauf nannte der Nutzer **Die Farbe Lila**, daneben St
 
 Für `f85b53f` bestanden [106 Swift-Prüfungen, beide tvOS-Builds und zwei UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46750704882). Der erste UI-Lauf hatte eine unpassende Prüfung der Kartenmittelpunkte gezeigt; die korrigierte Oberkantenprüfung und die bestehenden Navigations- und Fokusprüfungen bestanden im abschließenden Lauf. Anwendungscode und Player wurden für diese Testkorrektur nicht geändert. Quellen und genaue Ergebnisse stehen in [Fünf Spalten, Dunkelblau, englische Beschreibungen und Ressourcenprüfungen](evidence/2026-12-01-blue-english-playback-probes.md).
 
+
+
+## 17. Detailfokus und direkt sichtbare Ersatzbeschreibung
+
+Der anschließende Nutzerlauf bestätigte dunkelblaue Farben und fünf Filme pro Reihe. Die Film-/Trailer-Prüftasten waren ausgehend von Zurück mit Runter nicht erreichbar. Außerdem soll der vorhandene deutsche Originaltext sofort erscheinen, falls kein englischer Beschreibungstext verfügbar ist.
+
+Der Codecommit `e2d6dbbbad3389e3015f653d20ef1c7b97a81b5c` verschiebt die Prüftasten aus der rechten Metadatenspalte unter dem Beschreibungstext in eine eigene linksbündige Aktionszeile direkt unter Zurück. Fokusbereiche verbinden die Navigation; während einer Prüfung bleibt die ausgewählte Taste fokussierbar, und der bestehende Anfragezustand verhindert paralleles Auslösen. Der von der englischen Präferenz ausgewählte Beschreibungstext erscheint immer direkt.
+
+Zwei neue lokale UI-Testfälle prüfen den vollständigen Fernbedienungsweg zu beiden Aktionen bei langer deutscher Beschreibung sowie die englische Beschreibung bei unverändert deutschem Filmtitel. Sie verwenden ausschließlich Debug-Testdaten und keine Amazon-Sitzung. [Umfang und Ergebnisse](evidence/2026-12-01-detail-focus-and-synopsis.md)
+
+Der [macOS-/tvOS-Lauf für diesen Codecommit](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46756235460) bestand mit 106 Swift-Prüfungen, beiden tvOS-Builds und allen vier ausgewählten UI-Tests unter Xcode 26.6. Die korrigierte Detailbedienung wurde im Simulator geprüft; ein erneuter physischer Apple-TV-Lauf steht aus.
