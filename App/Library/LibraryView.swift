@@ -10,6 +10,7 @@ enum LibraryRoute: Hashable {
 struct LibraryView: View {
     let repository: any LibraryRepository
     private let favoritesStore: PrimeFavoritesStore
+    private let playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
 
     private enum LoadState {
         case loading
@@ -48,9 +49,11 @@ struct LibraryView: View {
     @FocusState private var focus: Focus?
 
     init(repository: any LibraryRepository, primeSource: any PrimeCatalogSource, provider: LibraryID, marketplace: LibraryID,
-         favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore()) {
+         favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore(),
+         playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil) {
         self.repository = repository
         self.favoritesStore = favoritesStore
+        self.playbackSessions = playbackSessions
         _pager = StateObject(wrappedValue: PrimeCatalogPager(source: primeSource, provider: provider, marketplace: marketplace))
     }
 
@@ -88,7 +91,7 @@ struct LibraryView: View {
                     PlaybackTestView().libraryBackdrop().toolbar(.hidden, for: .navigationBar)
                 case let .title(id):
                     if case let .ready(catalog) = state, let title = catalog[id] {
-                        LibraryTitleView(title: title, catalog: catalog)
+                        LibraryTitleView(title: title, catalog: catalog, playbackSessions: playbackSessions)
                     }
                 case let .prime(id, child):
                     if let selectedPrime, selectedPrime.id == id,

@@ -49,6 +49,8 @@ struct PlaybackInputError: CustomNSError {
     static let mediaFailed = Self(errorCode: 7)
     static let emptySPC = Self(errorCode: 8)
     static let keyTransactionFailed = Self(errorCode: 9)
+    static let mismatchedContext = Self(errorCode: 10)
+    static let contextAlreadyRequested = Self(errorCode: 11)
     static func httpStatus(_ status: Int) -> Self { Self(errorCode: status) }
 }
 

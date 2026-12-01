@@ -131,3 +131,23 @@ Beim Dokumentationsabgleich stand der lokale Research-Checkout auf `feature/amaz
 | Lässt sich die gesamte private Amazon.de-Kaufbibliothek importieren und abspielen? | **Offen.** | Ein vollständiger paginierter Live-Import und die Wiedergabe über eine dauerhafte Quelle sind unbestätigt. |
 
 Der nächste entscheidende Produktnachweis ist derselbe Zwei-Film-Test aus der nativen Bibliothek mit einer für unsere App nutzbaren Kontext- und Lizenzquelle. Pro Titel braucht es einen eindeutig zugeordneten Hauptfilm-Kontext, die auf dem Apple TV akzeptierte Lizenz und die Bestätigung von bewegtem Bild und Ton am Fernseher. Die bestehende Kopplung und der native Player können dabei als bereits geprüfte Bausteine dienen.
+
+## 11. Native Sitzungen für aufeinanderfolgende Titel
+
+Der isolierte Entwicklungsbranch `experiment/native-playback-sessions` baut auf dem Dokumentationscommit `f97e6d2` auf. Die ursprüngliche Build-3-Implementierung und die installierten Referenzbuilds bleiben als historische Vergleichsbasis erhalten. Die Erneuerung betrifft den nativen Kontextlebenszyklus. Der damalige Safari-Einzeltitelhelfer bleibt auf seinen Versuch beschränkt.
+
+- [TitlePlaybackSession.swift](../App/Playback/TitlePlaybackSession.swift) vergibt für jede Auswahl eine neue Versuchskennung, auch bei erneutem Start desselben Titels. Die Kontextantwort muss zum Titel und zu genau dieser Kennung passen. Die Sitzung prüft vor und nach jedem asynchronen Kontext- und Lizenzabruf, ob der Versuch noch aktiv ist. Nach Wechsel oder Beenden werden alte Ergebnisse verworfen.
+- [LibraryView.swift](../App/Library/LibraryView.swift) kann eine Kontextquelle für die native Bibliothek entgegennehmen. [LibraryTitleView.swift](../App/Library/LibraryTitleView.swift) bindet den Abspielknopf an die konkrete Bibliotheksauswahl. Der Standardbuild hat keine konfigurierte Amazon-Quelle und kennzeichnet die Wiedergabe als unverfügbar. Der Amazon-Adapter prüft weiterhin insbesondere Titel, Markt, Profil, Kaufrecht und Hauptfilm-Zuordnung.
+- Der Testpfad verwendet dieselbe Sitzungslogik direkt mit den beiden [öffentlichen Axinom-Vektoren](https://github.com/Axinom/public-test-vectors#v10). Er braucht keinen Mac-Relay und keine Browsersitzung. `NativeVideoPlayer.swift` und `FairPlayKeyHandler.swift` sind gegenüber `f97e6d2` bytegleich.
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Lokale Swift-Prüfungen | 56 bestanden. Darunter vier gezielte Sitzungstests für verspätete Kontexte, verspätete Lizenzen, abweichende Titel oder Versuchskennungen und erneute Auswahl desselben Titels. |
+| Öffentliche FairPlay-Vektoren unter macOS | CMAF und HLS/TS nacheinander im selben AVFoundation-Player. Jeweils HTTP 200 für die Lizenz, Schlüsselannahme und fortlaufende Wiedergabezeit. Der Lauf war stumm und ohne Bildfenster. |
+| tvOS-27.2-Simulator | Vier UI-Tests bestanden. Bibliotheksnavigation, Rückkehr zum Testmenü, klares HLS mit darstellbarem Bild und Fortschritt sowie der FairPlay-Simulatorhinweis wurden geprüft. |
+| tvOS-Gerätebuild | Ohne Signierung kompiliert. Der physische Apple TV wurde für diesen Stand nicht neu installiert. |
+| Zwei echte Amazon.de-Käufe im nativen Test | Offen. Es fehlt eine für den eigenen Client freigegebene Quelle, die Kaufrecht, Hauptfilm-Kontext und Lizenzzugriff pro Titel zusammenführt. |
+
+`Scripts/check-local.sh` führt die lokalen Prüfungen aus. Anschließend wiederholt `.build/engine-probe fps-switch` den stummen macOS-Wechsel mit den beiden öffentlichen Vektoren. Die tvOS-Testansicht stellt beide Vektoren zur getrennten Auswahl bereit.
+
+Die öffentlich geprüften Amazon-Unterlagen beschreiben das LWA-Kundenprofil und die Verwaltung von Anbieterrechten. Daraus ergibt sich für diesen Client kein belegter Verbraucherzugang zu gekauften Streams. Der kleinste nächste Nachweis ist eine für unsere App freigegebene Kontext- und Lizenzquelle für zwei bekannte Käufe. Erst dann lassen sich Schlüsselannahme, fortlaufende Zeit, bewegtes Bild und Ton für beide Titel am Fernseher abnehmen. [Amazon LWA-Kundenprofil](https://developer.amazon.com/docs/login-with-amazon/customer-profile.html) · [Prime Video Avails API](https://videocentral.amazon.com/support/avails-api-faq?language=en_US)

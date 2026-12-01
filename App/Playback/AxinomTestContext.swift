@@ -3,6 +3,7 @@ import Foundation
 enum AxinomTestContext: String, PlaybackContextProvider {
     case clear
     case fairPlay = "fps"
+    case fairPlayTransportStream = "fps-ts"
 
     private static let root = "https://media.axprod.net/TestVectors/Cmaf"
     private static let certificateURL = URL(string: "https://tools.axinom.com/FPScert/fairplay.cer")!
@@ -11,20 +12,40 @@ enum AxinomTestContext: String, PlaybackContextProvider {
     )!
     private static let licenseURL = URL(string: "https://drm-fairplay-licensing.axprod.net/AcquireLicense")!
 
+    var manifestURL: URL {
+        switch self {
+        case .clear:
+            URL(string: "\(Self.root)/clear_1080p_h264/manifest.m3u8")!
+        case .fairPlay:
+            URL(string: "\(Self.root)/protected_1080p_h264_cbcs/manifest.m3u8")!
+        case .fairPlayTransportStream:
+            URL(string: "https://media.axprod.net/TestVectors/Hls/protected_hls_1080p_h264_singlekey/manifest.m3u8")!
+        }
+    }
+
+    @MainActor
+    static func titlePlaybackSession() -> TitlePlaybackSession<Self> {
+        TitlePlaybackSession { request in
+            let context = try await request.title.playbackContext()
+            return .init(request: request, context: context)
+        }
+    }
+
     func playbackContext() async throws -> PlaybackContext {
-        let path = self == .clear ? "clear_1080p_h264" : "protected_1080p_h264_cbcs"
-        let manifest = URL(string: "\(Self.root)/\(path)/manifest.m3u8")!
-        guard self == .fairPlay else {
-            return PlaybackContext(manifestURL: manifest, fairPlay: nil, probeManifestBeforePlayback: true)
+        guard self != .clear else {
+            return PlaybackContext(manifestURL: manifestURL, fairPlay: nil, probeManifestBeforePlayback: true)
         }
 
+        let tokenURL = self == .fairPlay ? Self.tokenURL : URL(string:
+            "https://raw.githubusercontent.com/Axinom/public-test-vectors/master/ContentKeys/Axinom-Encoding-Dash-Hls-H264-protected-SingleKey.txt"
+        )!
         async let certificate = Self.loadCertificate()
-        async let tokenFile = PlaybackHTTP.fetch(URLRequest(url: Self.tokenURL))
+        async let tokenFile = PlaybackHTTP.fetch(URLRequest(url: tokenURL))
         let der = try await certificate
         let (material, _) = try await tokenFile
         let transport = AxinomTestLicenseTransport(url: Self.licenseURL, token: try Self.token(in: material))
         return PlaybackContext(
-            manifestURL: manifest,
+            manifestURL: manifestURL,
             fairPlay: FairPlayConfiguration(certificate: der, contentIdentifier: Self.identifier, licenseTransport: transport),
             probeManifestBeforePlayback: true
         )

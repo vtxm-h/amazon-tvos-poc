@@ -6,7 +6,7 @@ plutil -lint FairPlayPOC.xcodeproj/project.pbxproj
 xmllint --noout FairPlayPOC.xcodeproj/xcshareddata/xcschemes/FairPlayPOC.xcscheme
 xcrun swiftc -parse App/FairPlayPOCApp.swift
 xcrun swiftc -swift-version 5 -warnings-as-errors -module-cache-path .build/ModuleCache \
-    App/Playback/*.swift Tests/{EngineProbe,AmazonContextChecks}.swift -o .build/engine-probe
+    App/Playback/*.swift Tests/{EngineProbe,AmazonContextChecks,TitlePlaybackSessionChecks}.swift -o .build/engine-probe
 .build/engine-probe "${1:-unit}"
 
 if [[ ${1:-unit} == unit ]]; then

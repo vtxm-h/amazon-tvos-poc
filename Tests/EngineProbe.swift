@@ -14,14 +14,17 @@ struct EngineProbe {
                 print("PASS 7 lokale Swift-Prüfungen")
                 let amazonCount = try await AmazonContextChecks.run()
                 print("PASS \(amazonCount) Amazon-Adapterprüfungen mit isolierten Testdaten")
+                try await TitlePlaybackSessionChecks.run()
             } catch {
                 print("FAIL lokale Swift-Prüfung \((error as NSError).code)")
                 exit(1)
             }
         case "clear", "fps":
             guard let provider = AxinomTestContext(rawValue: mode), await probe(provider) else { exit(1) }
+        case "fps-switch":
+            guard await probeTitleSwitch() else { exit(1) }
         default:
-            print("Aufruf: engine-probe unit|clear|fps")
+            print("Aufruf: engine-probe unit|clear|fps|fps-switch")
             exit(2)
         }
     }
@@ -134,6 +137,28 @@ struct EngineProbe {
         let resumed = await waitForProgress(engine, after: lastID, seconds: 15)
         print("macOS pause=\(pauseHeld) seek=\(seekWorked) resume=\(resumed)")
         return pauseHeld && seekWorked && resumed && (provider != .fairPlay || keyAccepted)
+    }
+
+    @MainActor
+    private static func probeTitleSwitch() async -> Bool {
+        let engine = NativeVideoPlayer()
+        let sessions = AxinomTestContext.titlePlaybackSession()
+        engine.player.isMuted = true
+        defer {
+            sessions.close()
+            engine.stop()
+        }
+        for variant in [AxinomTestContext.fairPlay, .fairPlayTransportStream] {
+            engine.start(using: sessions.select(variant))
+            let progressing = await waitForProgress(engine, after: 0, seconds: 45)
+            let events = engine.diagnostics.snapshot
+            let accepted = events.contains { $0.event == .contentKeyAccepted }
+            let http200 = events.contains { $0.event == .licenseRequestCompleted && $0.first == 200 }
+            for event in events { print(event.line) }
+            print("Axinom variant=\(variant.rawValue) http_200=\(http200) key_accepted=\(accepted) progressing=\(progressing)")
+            guard progressing, accepted, http200 else { return false }
+        }
+        return true
     }
 
     @MainActor

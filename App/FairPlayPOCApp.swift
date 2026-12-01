@@ -21,16 +21,20 @@ struct FairPlayPOCApp: App {
 @MainActor
 struct PlaybackTestView: View {
     @StateObject private var engine = NativeVideoPlayer()
-    @State private var presentedPlayback: PlaybackPresentation?
+    @State private var sessions = AxinomTestContext.titlePlaybackSession()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
             Text("FairPlay-Wiedergabetest")
                 .font(.largeTitle)
             HStack(spacing: 40) {
-                Button("HLS ohne DRM") { engine.start(using: AxinomTestContext.clear, requiresPresentation: true) }
-                Button("FairPlay-Testvideo") { engine.start(using: AxinomTestContext.fairPlay, requiresPresentation: true) }
-                Button("Stopp") { engine.stop() }
+                Button("HLS ohne DRM") { play(.clear) }
+                Button("FairPlay-Testvideo") { play(.fairPlay) }
+                Button("FairPlay-Testvideo (TS)") { play(.fairPlayTransportStream) }
+                Button("Stopp") {
+                    sessions.close()
+                    engine.stop()
+                }
             }
             TimelineView(.periodic(from: .now, by: 0.5)) { _ in
                 let entries = engine.diagnostics.snapshot
@@ -58,17 +62,11 @@ struct PlaybackTestView: View {
         }
         .padding(72)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onChange(of: engine.presentation) { _, presentation in
-            presentedPlayback = presentation
-        }
-        .fullScreenCover(item: $presentedPlayback) { presentation in
-            NativePlayerView(engine: engine, presentation: presentation)
-                .ignoresSafeArea()
-                .onDisappear { engine.presentationDidDisappear(id: presentation.id) }
-        }
-        .onDisappear {
-            if presentedPlayback == nil { engine.stop() }
-        }
+        .modifier(NativePlaybackPresentation(engine: engine) { sessions.close() })
+    }
+
+    private func play(_ variant: AxinomTestContext) {
+        engine.start(using: sessions.select(variant), requiresPresentation: true)
     }
 
     private func issueMessage(_ issue: PlaybackIssue) -> String {
@@ -93,6 +91,37 @@ struct PlaybackTestView: View {
         case .autoplay: return "Wiedergabestart"
         case .player: return "Wiedergabe"
         }
+    }
+}
+
+@MainActor
+struct NativePlaybackPresentation: ViewModifier {
+    @ObservedObject var engine: NativeVideoPlayer
+    @State private var presentedPlayback: PlaybackPresentation?
+    let onClose: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(engine.$issue) { issue in
+                if issue != nil { onClose() }
+            }
+            .onChange(of: engine.presentation) { _, presentation in
+                presentedPlayback = presentation
+            }
+            .fullScreenCover(item: $presentedPlayback) { presentation in
+                NativePlayerView(engine: engine, presentation: presentation)
+                    .ignoresSafeArea()
+                    .onDisappear {
+                        guard engine.presentation?.id == presentation.id else { return }
+                        engine.presentationDidDisappear(id: presentation.id)
+                        onClose()
+                    }
+            }
+            .onDisappear {
+                guard presentedPlayback == nil else { return }
+                engine.stop()
+                onClose()
+            }
     }
 }
 

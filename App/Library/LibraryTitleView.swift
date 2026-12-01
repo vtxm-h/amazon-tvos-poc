@@ -7,12 +7,17 @@ struct PrimeDetailPresentation {
     var toggle: (() -> Void)?
 }
 
+@MainActor
 struct LibraryTitleView: View {
     let title: LibraryTitle
     let catalog: LibraryCatalog
+    var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
     var prime: PrimeDetailPresentation?
     var childRoute: (LibraryID) -> LibraryRoute = { .title($0) }
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var engine = NativeVideoPlayer()
+    @State private var activePlayback: TitlePlaybackSession<LibraryPlaybackSelection>.Provider?
+    @FocusState private var playFocused: Bool
     @FocusState private var backFocused: Bool
     @FocusState private var favoriteFocused: Bool
 
@@ -59,6 +64,10 @@ struct LibraryTitleView: View {
         }
         .libraryBackdrop()
         .toolbar(.hidden, for: .navigationBar)
+        .modifier(NativePlaybackPresentation(engine: engine) {
+            activePlayback?.close()
+            activePlayback = nil
+        })
     }
 
     private var metadata: some View {
@@ -99,7 +108,23 @@ struct LibraryTitleView: View {
                 }
                 Text(title.entitlement.label)
                     .accessibilityIdentifier("library-entitlement")
-                if prime != nil || catalog.playbackSelection(for: title.id) != nil {
+                if let playbackSessions, let selection = catalog.playbackSelection(for: title.id) {
+                    Button {
+                        let provider = playbackSessions.select(selection)
+                        activePlayback = provider
+                        engine.start(using: provider, requiresPresentation: true)
+                    } label: {
+                        Label("Abspielen", systemImage: "play.fill")
+                    }
+                    .buttonStyle(LibraryControlStyle(focused: playFocused))
+                    .focused($playFocused)
+                    .accessibilityIdentifier("library-playback-start")
+                    if engine.startupStage != nil {
+                        ProgressView("Wiedergabe wird vorbereitet …")
+                    } else if let issue = engine.issue {
+                        Text(playbackFailure(issue))
+                    }
+                } else if prime != nil || catalog.playbackSelection(for: title.id) != nil {
                     Label("Amazon-Wiedergabe nicht verfügbar", systemImage: "play.slash")
                         .accessibilityIdentifier("library-playback-unavailable")
                 }
@@ -112,6 +137,17 @@ struct LibraryTitleView: View {
             }
         }
         .frame(maxWidth: 1060, alignment: .leading)
+    }
+
+    private func playbackFailure(_ issue: PlaybackIssue) -> String {
+        if issue.timedOut { return "Zeitlimit beim Wiedergabestart erreicht." }
+        switch issue.stage {
+        case .amazonAccount: return "Prime-Video-Zugriff für diese App fehlt."
+        case .amazonPurchase: return "Der Kauf konnte für die Wiedergabe nicht bestätigt werden."
+        case .context: return "Für diesen Titel ist kein Wiedergabekontext verfügbar."
+        case .license, .ckc: return "Die FairPlay-Lizenz konnte nicht verarbeitet werden."
+        default: return "Die Wiedergabe konnte nicht gestartet werden."
+        }
     }
 
     @ViewBuilder

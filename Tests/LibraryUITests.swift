@@ -75,6 +75,7 @@ final class LibraryUITests: XCTestCase {
         openPlaybackTests(in: app)
         XCTAssertTrue(app.buttons["Stopp"].exists)
         XCTAssertTrue(app.buttons["FairPlay-Testvideo"].exists)
+        XCTAssertTrue(app.buttons["FairPlay-Testvideo (TS)"].exists)
         XCUIRemote.shared.press(.menu)
         XCTAssertTrue(hasFocus(app.buttons["library-playback-tests"]))
     }

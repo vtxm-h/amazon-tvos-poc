@@ -12,6 +12,7 @@
 		0000000000000000000000CA /* FairPlayKeyHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066 /* FairPlayKeyHandler.swift */; };
 		0000000000000000000000CB /* NativeVideoPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000067 /* NativeVideoPlayer.swift */; };
 		0000000000000000000000CC /* PlaybackContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000068 /* PlaybackContext.swift */; };
+		0000000000000000000000DB /* TitlePlaybackSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* TitlePlaybackSession.swift */; };
 		0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000069 /* PlaybackDiagnostics.swift */; };
 		0000000000000000000000CE /* PlaybackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006A /* PlaybackUITests.swift */; };
 		0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000006B /* AmazonPlaybackContext.swift */; };
@@ -46,6 +47,7 @@
 		000000000000000000000066 /* FairPlayKeyHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FairPlayKeyHandler.swift; path = App/Playback/FairPlayKeyHandler.swift; sourceTree = "<group>"; };
 		000000000000000000000067 /* NativeVideoPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = NativeVideoPlayer.swift; path = App/Playback/NativeVideoPlayer.swift; sourceTree = "<group>"; };
 		000000000000000000000068 /* PlaybackContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackContext.swift; path = App/Playback/PlaybackContext.swift; sourceTree = "<group>"; };
+		000000000000000000000077 /* TitlePlaybackSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TitlePlaybackSession.swift; path = App/Playback/TitlePlaybackSession.swift; sourceTree = "<group>"; };
 		000000000000000000000069 /* PlaybackDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackDiagnostics.swift; path = App/Playback/PlaybackDiagnostics.swift; sourceTree = "<group>"; };
 		00000000000000000000006A /* PlaybackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlaybackUITests.swift; path = Tests/PlaybackUITests.swift; sourceTree = "<group>"; };
 		00000000000000000000006B /* AmazonPlaybackContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AmazonPlaybackContext.swift; path = App/Playback/AmazonPlaybackContext.swift; sourceTree = "<group>"; };
@@ -81,6 +83,7 @@
 				000000000000000000000066 /* FairPlayKeyHandler.swift */,
 				000000000000000000000067 /* NativeVideoPlayer.swift */,
 				000000000000000000000068 /* PlaybackContext.swift */,
+				000000000000000000000077 /* TitlePlaybackSession.swift */,
 				000000000000000000000069 /* PlaybackDiagnostics.swift */,
 				00000000000000000000006A /* PlaybackUITests.swift */,
 				00000000000000000000006B /* AmazonPlaybackContext.swift */,
@@ -200,6 +203,7 @@
 				0000000000000000000000CA /* FairPlayKeyHandler.swift in Sources */,
 				0000000000000000000000CB /* NativeVideoPlayer.swift in Sources */,
 				0000000000000000000000CC /* PlaybackContext.swift in Sources */,
+				0000000000000000000000DB /* TitlePlaybackSession.swift in Sources */,
 				0000000000000000000000CD /* PlaybackDiagnostics.swift in Sources */,
 				0000000000000000000000CF /* AmazonPlaybackContext.swift in Sources */,
 				0000000000000000000000D4 /* LibraryTitleView.swift in Sources */,
