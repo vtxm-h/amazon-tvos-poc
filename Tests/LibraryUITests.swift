@@ -35,6 +35,78 @@ final class LibraryUITests: XCTestCase {
     }
 
     @MainActor
+    func testDetailGermanFallbackAndResourceActionsRemainReachable() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("--ui-test-library-details")
+        app.launch()
+        let movie = app.buttons["library-poster-film-gezeiten"]
+        XCTAssertTrue(movie.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["library-source"].label.contains("UI-Testfixture"))
+        XCTAssertFalse(app.buttons["library-amazon-account"].exists)
+        XCTAssertTrue(hasFocus(movie))
+
+        let remote = XCUIRemote.shared
+        remote.press(.select)
+        let title = app.staticTexts["library-detail-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Am Rand der Gezeiten")
+        let synopsis = app.staticTexts["library-detail-synopsis"]
+        XCTAssertTrue(waitFor(synopsis, "Diese deutsche Beschreibung stammt ausschließlich aus der lokalen UI-Testfixture."))
+        XCTAssertTrue(synopsis.frame.intersects(app.frame), "The German fallback must be visible without opening a disclosure")
+        XCTAssertFalse(app.buttons["library-detail-original-synopsis"].exists)
+
+        let back = app.buttons["library-detail-back"]
+        let feature = app.buttons["library-feature-check"]
+        let trailer = app.buttons["library-trailer-check"]
+        XCTAssertTrue(trailer.waitForExistence(timeout: 5))
+        XCTAssertTrue(hasFocus(back))
+        remote.press(.down)
+        XCTAssertTrue(hasFocus(feature))
+        remote.press(.right)
+        XCTAssertTrue(hasFocus(trailer))
+        remote.press(.select)
+        let result = app.staticTexts["library-resource-result"]
+        XCTAssertTrue(waitFor(result, "Ressourcen für diesen Trailer"))
+        XCTAssertTrue(hasFocus(trailer), "The trailer action must retain focus after its asynchronous check")
+
+        remote.press(.left)
+        XCTAssertTrue(hasFocus(feature))
+        remote.press(.select)
+        XCTAssertTrue(waitFor(result, "Film-Anfrage keine Wiedergabeberechtigung"))
+        XCTAssertTrue(hasFocus(feature), "The feature action must retain focus after its asynchronous check")
+        remote.press(.up)
+        XCTAssertTrue(hasFocus(back))
+        remote.press(.menu)
+        XCTAssertTrue(hasFocus(movie))
+    }
+
+    @MainActor
+    func testDetailPrefersEnglishWithoutChangingLibraryTitle() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("--ui-test-library-details")
+        app.launch()
+        let first = app.buttons["library-poster-film-gezeiten"]
+        let movie = app.buttons["library-poster-film-archiv-kino"]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertTrue(hasFocus(first))
+        let remote = XCUIRemote.shared
+        remote.press(.right)
+        XCTAssertTrue(hasFocus(movie))
+        remote.press(.select)
+        let title = app.staticTexts["library-detail-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertEqual(title.label, "Archiv aus Glas")
+        let synopsis = app.staticTexts["library-detail-synopsis"]
+        XCTAssertTrue(waitFor(synopsis, "This English description comes from the local UI test fixture."))
+        XCTAssertFalse(synopsis.label.contains("Ein stillgelegtes Archiv"))
+        XCTAssertFalse(app.buttons["library-detail-original-synopsis"].exists)
+        remote.press(.menu)
+        XCTAssertTrue(hasFocus(movie))
+    }
+
+    @MainActor
     func testFiltersSeriesSeasonAndEpisodeNavigation() {
         continueAfterFailure = false
         let app = XCUIApplication()

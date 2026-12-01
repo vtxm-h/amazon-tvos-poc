@@ -16,19 +16,54 @@ struct FairPlayPOCApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
+                #if DEBUG
+                if usesLibraryDetailFixture {
+                    libraryDetailFixture
+                } else {
+                    library
+                }
+                #else
                 library
+                #endif
             }
                 .sheet(isPresented: $showsAccount) {
                     AmazonAccountView(client: client, status: accountStatus)
                 }
                 .task {
+                    guard !usesLibraryDetailFixture else { return }
                     for await status in await client.observations() {
                         accountStatus = status
                     }
                 }
-                .task { await client.restore() }
+                .task {
+                    guard !usesLibraryDetailFixture else { return }
+                    await client.restore()
+                }
         }
     }
+
+    private var usesLibraryDetailFixture: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--ui-test-library-details")
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG
+    private var libraryDetailFixture: some View {
+        LibraryView(
+            repository: LocalLibraryRepository(fileURL: Bundle.main.url(forResource: "DemoLibrary", withExtension: "json")),
+            primeSource: UnavailablePrimeDeviceCatalog(),
+            provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace,
+            loadTitleDetails: { title in LibraryDetailUITestFixture.details(for: title) },
+            checkPlayback: { _, material in try await LibraryDetailUITestFixture.playbackReport(for: material) },
+            repositoryLabel: "UI-Testfixture · Lokale Filmdetails",
+            primeUnavailableMessage: "Der Prime-Katalog ist in dieser lokalen Testfixture nicht verfügbar."
+        )
+        .id("library-detail-ui-fixture")
+    }
+    #endif
 
     @ViewBuilder
     private var library: some View {
@@ -70,6 +105,57 @@ private struct UnavailablePrimeDeviceCatalog: PrimeCatalogSource {
         throw PrimePageFailure.temporarilyUnavailable
     }
 }
+
+#if DEBUG
+/// Synthetic UI data only. This fixture neither restores an account nor requests Amazon resources.
+private enum LibraryDetailUITestFixture {
+    static func details(for title: LibraryTitle) -> LibraryTitleDetails {
+        var details = LibraryTitleDetails(titleID: title.id)
+        details.synopsis = title.id.rawValue == "film-archiv-kino" ? englishSynopsis : germanSynopsis
+        details.isTrailerAvailable = true
+        return details
+    }
+
+    static func playbackReport(for material: PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report {
+        // Keep the request asynchronous so UI tests cover focus after its loading state.
+        try await Task.sleep(nanoseconds: 250_000_000)
+        return PrimeDevicePlayback.Report(
+            material: material, httpStatus: 200,
+            outcome: material == .trailer ? .resourcesReturned : .noRights,
+            manifestFormat: material == .trailer ? .hls : .none,
+            hasFairPlayCertificate: false, hasFairPlayKeyIDs: false, hasSessionHandoff: false
+        )
+    }
+
+    private static let germanSynopsis = """
+    Diese deutsche Beschreibung stammt ausschließlich aus der lokalen UI-Testfixture.
+    Eine Kartografin kehrt nach einem schweren Wintersturm in das Küstendorf ihrer Kindheit zurück.
+    Die alten Wege sind verschwunden, vertraute Häuser stehen plötzlich am Wasser und niemand weiß,
+    welche Karten noch verlässlich sind. Gemeinsam mit einer Bootsbauerin vermisst sie jeden Morgen
+    die veränderten Ufer. Dabei entdeckt sie Spuren eines Hafens, an den sich nur die ältesten Bewohner erinnern.
+
+    Während die Menschen ihre beschädigten Häuser reparieren, sammelt die Kartografin ihre Erinnerungen.
+    Manche erzählen von einem versunkenen Schiff, andere von einem Streit zwischen zwei Familien,
+    über den seit Jahrzehnten niemand mehr gesprochen hat. Die Berichte widersprechen einander,
+    doch auf einer alten Aufnahme findet sich ein gemeinsames Detail: eine kleine Brücke aus hellem Stein.
+    Die Suche führt die beiden Frauen zu einer verlassenen Insel, die nur bei niedrigem Wasser erreichbar ist.
+
+    Mit jeder neuen Vermessung verändert sich das Bild der Vergangenheit. Die Kartografin muss entscheiden,
+    welche Geschichten auf ihrer Karte Platz finden und welche Fragen offenbleiben. Als ein weiterer Sturm
+    angekündigt wird, arbeitet das ganze Dorf zusammen, um den sicheren Weg zurück zur Küste zu markieren.
+    Die lange Beschreibung prüft, dass die Aktionen auch bei umfangreichem Text mit der Fernbedienung
+    erreichbar bleiben. Sämtliche Personen, Ereignisse und Prüfergebnisse dieser Testfixture sind erfunden.
+    """
+
+    private static let englishSynopsis = """
+    This English description comes from the local UI test fixture.
+    A film restorer discovers a collection of forgotten recordings in an abandoned city archive.
+    As she studies the images, she finds that several familiar places have disappeared from public memory.
+    With the help of a retired projectionist, she follows the recordings through the city and uncovers
+    the story of the people who preserved them. All characters, events and playback results in this fixture are fictional.
+    """
+}
+#endif
 
 @MainActor
 struct PlaybackTestView: View {

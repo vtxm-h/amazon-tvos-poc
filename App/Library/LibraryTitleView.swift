@@ -24,7 +24,6 @@ struct LibraryTitleView: View {
     @State private var detailFailed = false
     @State private var detailRetry = 0
     @State private var synopsisState: (request: SynopsisRequest, value: LibrarySynopsis?)?
-    @State private var showsOriginalSynopsis = false
     @State private var resourceRequest: ResourceRequest?
     @State private var resourceReport: PrimeDevicePlayback.Report?
     @State private var checkingResources = false
@@ -32,7 +31,6 @@ struct LibraryTitleView: View {
     @FocusState private var playFocused: Bool
     @FocusState private var backFocused: Bool
     @FocusState private var favoriteFocused: Bool
-    @FocusState private var originalSynopsisFocused: Bool
     @FocusState private var detailRetryFocused: Bool
     @FocusState private var featureCheckFocused: Bool
     @FocusState private var trailerCheckFocused: Bool
@@ -80,6 +78,20 @@ struct LibraryTitleView: View {
                         .accessibilityIdentifier("library-prime-favorite-action")
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focusSection()
+
+                if checkPlayback != nil {
+                    // Keep the remote's next focus target aligned with Back and
+                    // above descriptions of arbitrary length.
+                    VStack(alignment: .leading, spacing: 12) {
+                        resourceChecks
+                    }
+                    .font(.system(size: 24))
+                    .foregroundStyle(LibraryStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
+                }
 
                 HStack(alignment: .top, spacing: 54) {
                     VStack(spacing: 10) {
@@ -93,6 +105,7 @@ struct LibraryTitleView: View {
                     .frame(width: 282)
                     metadata
                 }
+                .focusSection()
                 installments
             }
             .padding(.horizontal, 40)
@@ -151,7 +164,6 @@ struct LibraryTitleView: View {
             }
         }
         .onChange(of: title.id) {
-            showsOriginalSynopsis = false
             resourceRequest = nil
             resourceReport = nil
             resourceCheckFailed = false
@@ -235,7 +247,6 @@ struct LibraryTitleView: View {
                     Label("Filmstart noch nicht angebunden", systemImage: "play.slash")
                         .accessibilityIdentifier("library-playback-unavailable")
                 }
-                resourceChecks
             }
             .font(.system(size: 24))
             .foregroundStyle(LibraryStyle.muted)
@@ -250,20 +261,10 @@ struct LibraryTitleView: View {
     @ViewBuilder
     private var synopsis: some View {
         if synopsisState?.request == synopsisRequest, let presentation = synopsisState?.value {
-            if presentation.isEnglish || showsOriginalSynopsis {
-                Text(presentation.text)
-                    .font(.system(size: 27))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("library-detail-synopsis")
-            }
-            if !presentation.isEnglish {
-                Button(showsOriginalSynopsis ? "Originalbeschreibung ausblenden" : "Originalbeschreibung anzeigen") {
-                    showsOriginalSynopsis.toggle()
-                }
-                .buttonStyle(LibraryControlStyle(focused: originalSynopsisFocused))
-                .focused($originalSynopsisFocused)
-                .accessibilityIdentifier("library-detail-original-synopsis")
-            }
+            Text(presentation.text)
+                .font(.system(size: 27))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("library-detail-synopsis")
         }
     }
 
@@ -273,24 +274,22 @@ struct LibraryTitleView: View {
             HStack(spacing: 20) {
                 if title.kind == .movie || title.kind == .episode {
                     Button {
-                        resourceRequest = ResourceRequest(title: title.id, material: .feature)
+                        requestResources(.feature)
                     } label: {
                         Label("Wiedergabe prüfen", systemImage: "play.circle")
                     }
                     .buttonStyle(LibraryControlStyle(focused: featureCheckFocused))
                     .focused($featureCheckFocused)
-                    .disabled(checkingResources)
                     .accessibilityIdentifier("library-feature-check")
                 }
                 if currentDetails?.isTrailerAvailable == true && (title.kind == .movie || title.kind == .season) {
                     Button {
-                        resourceRequest = ResourceRequest(title: title.id, material: .trailer)
+                        requestResources(.trailer)
                     } label: {
                         Label("Trailer prüfen", systemImage: "film")
                     }
                     .buttonStyle(LibraryControlStyle(focused: trailerCheckFocused))
                     .focused($trailerCheckFocused)
-                    .disabled(checkingResources)
                     .accessibilityIdentifier("library-trailer-check")
                 }
             }
@@ -304,6 +303,13 @@ struct LibraryTitleView: View {
                     .accessibilityIdentifier("library-resource-result")
             }
         }
+    }
+
+    private func requestResources(_ material: PrimeDevicePlayback.Material) {
+        // Keep both controls focusable during the request. Disabling the focused
+        // button would send focus away; the pending request rejects repeat input.
+        guard resourceRequest == nil else { return }
+        resourceRequest = ResourceRequest(title: title.id, material: material)
     }
 
     private func resourceMessage(_ report: PrimeDevicePlayback.Report) -> String {
