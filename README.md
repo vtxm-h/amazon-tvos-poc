@@ -10,6 +10,8 @@ Die aktuelle Oberfläche verwendet **höchstens fünf Kacheln pro Reihe und eine
 
 Die Detailansicht bietet **Wiedergabe prüfen** und bei gemeldetem Trailer **Trailer prüfen**. Diese Aktionen senden einen titelbezogenen Ressourcenrequest mit der bestehenden Gerätesitzung. Sie starten noch kein Video. Die automatische Übernahme in Amazon ausgeblendeter Käufe ist ebenfalls offen; ein gezielter Lesetest untersucht jetzt Bibliotheksfilter und ausgewählte Titelmodelle. [Diagnose ausgeblendeter Käufe](Tools/PrimeDeviceLogin/README.md)
 
+**Verifiziert:** Für `f85b53f` bestanden [106 Swift-Prüfungen, beide tvOS-Builds und zwei Simulator-UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46750704882). Der Python-Helfer bestand separat 35 Offline-Prüfungen. Der aktuelle Stand wurde hier nicht auf dem physischen Apple TV installiert; echte englische Detailantworten, Ressourcenantworten und der Ausblendbericht stehen für den Nutzerlauf bereit.
+
 Der zweite Bibliotheksdurchlauf im jüngsten Log wurde laut Nutzer bewusst über **Aktualisieren** ausgelöst. Filmstart und Basis-Prime-Katalog sind weiterhin nicht angeschlossen. Umsetzung, Teststand und Öffnen des vorhandenen stabilen Worktrees auf dem Entwicklungsmac stehen in [Native Prime-Geräteanmeldung und Kaufbibliothek](docs/Native-Prime-Device-Library.md).
 
 Die [Projektdokumentation zu Prime Video auf Apple TV](docs/Prime-Video-Apple-TV.md) bündelt Quellen, Versuchsaufbauten und Geräteergebnisse. Im separaten nativen Testbuild lief ein Amazon.de-Kauffilm mit Bild und Ton am Apple TV. Die wiederverwendbare Kontext- und Lizenzquelle für weitere Käufe ist offen. Die folgende Tabelle hält den früheren Stand des Referenzprojekts fest.

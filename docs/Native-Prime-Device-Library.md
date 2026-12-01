@@ -111,7 +111,7 @@ Der CI-Lauf verwendete isolierte Antworten und führte keinen Amazon-Kontologin 
 
 ### Prüfung der Oberfläche, Sprache und Ressourcenchecks
 
-Codecommit `46eaf676c583a07401367537db22a050ec8e1188` bestand im [ersten macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46748988806) mit 106 Swift-Prüfungen sowie Simulator- und Gerätebuild. Der Navigationstest erforderte eine Korrektur seiner Prüfung der Kartenausrichtung; deren abschließender UI-Lauf steht noch aus. Die separat lokal ausgeführten Python-Prüfungen des Sichtbarkeitsdiagnosebefehls bestanden mit 35 von 35 Fällen. [Umfang und Ergebnisse](evidence/2026-12-01-blue-english-playback-probes.md#prüfung)
+Für `f85b53fccb49e4066ad7600f349d1be231ff8014` bestanden im [abschließenden macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46750704882) unter Xcode 26.6 alle 106 Swift-Prüfungen, Simulator- und Gerätebuild sowie beide UI-Tests. Der vorherige Navigationstest hatte gleiche Kartenmittelpunkte vorausgesetzt; die Korrektur prüft entsprechend der Rasterausrichtung die Oberkanten. Die Navigation in die zweite Zeile und die Fokuswiederherstellung nach Filmdetails bestanden. Die separat lokal ausgeführten Python-Prüfungen des Sichtbarkeitsdiagnosebefehls bestanden mit 35 von 35 Fällen. [Umfang und Ergebnisse](evidence/2026-12-01-blue-english-playback-probes.md#prüfung)
 
 ## Auf dem Entwicklungsmac öffnen
 

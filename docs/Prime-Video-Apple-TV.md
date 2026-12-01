@@ -218,5 +218,5 @@ Der neue Ressourcenrequest folgt ScriptGods `GetPlaybackResources` für `Feature
 
 Als konkret ausgeblendeten Kauf nannte der Nutzer **Die Farbe Lila**, daneben Star-Wars-Beigaben aus einer Box ohne genaue Titelangaben. Der neue Python-Befehl `library-visibility` sammelt die entsprechenden Titelmodelle und Bibliotheksfilter in einem bereinigten Bericht. Er führt keine Amazon-Ausblendaktion aus und filtert die App nicht anhand dieser Namen. Alle 35 Python-Prüfungen bestanden; der tatsächliche Antwortvergleich mit dem Nutzerkonto steht aus.
 
-Codecommit, Quellen und der laufende Swift-/tvOS-Prüfstand sind in [Fünf Spalten, Dunkelblau, englische Beschreibungen und Ressourcenprüfungen](evidence/2026-12-01-blue-english-playback-probes.md) dokumentiert.
+Für `f85b53f` bestanden [106 Swift-Prüfungen, beide tvOS-Builds und zwei UI-Tests](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46750704882). Der erste UI-Lauf hatte eine unpassende Prüfung der Kartenmittelpunkte gezeigt; die korrigierte Oberkantenprüfung und die bestehenden Navigations- und Fokusprüfungen bestanden im abschließenden Lauf. Anwendungscode und Player wurden für diese Testkorrektur nicht geändert. Quellen und genaue Ergebnisse stehen in [Fünf Spalten, Dunkelblau, englische Beschreibungen und Ressourcenprüfungen](evidence/2026-12-01-blue-english-playback-probes.md).
 
