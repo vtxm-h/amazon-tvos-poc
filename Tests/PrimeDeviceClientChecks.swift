@@ -13,7 +13,8 @@ enum PrimeDeviceClientChecks {
         try await refreshAfterLogoutCannotRestoreSession()
         try await libraryAfterLogoutCannotReturnAccountData()
         try await startupFailurePreservesRegistration()
-        print("PASS 6 native Prime-Sitzungsprüfungen mit isolierten Antworten")
+        try await cancellingCallerEndsOTPWait()
+        print("PASS 7 native Prime-Sitzungsprüfungen mit isolierten Antworten")
     }
 
     private static func session(expired: Bool = false) -> PrimeDeviceSession {
@@ -113,6 +114,26 @@ enum PrimeDeviceClientChecks {
 
     private static func makeClient(_ memory: Memory, _ wire: Wire) -> PrimeDeviceClient {
         PrimeDeviceClient(transport: PrimeDeviceHTTPTransport { try await wire.send($0) }, credentials: memory.store)
+    }
+
+    private static func cancellingCallerEndsOTPWait() async throws {
+        let credentials = "<form name='signIn' method='post' action='/ap/signin'><input name='email'><input name='password' type='password'></form>"
+        let mfa = "<form id='auth-mfa-form' method='post' action='/ap/signin'><input name='otpCode' type='tel'></form>"
+        let memory = Memory(nil)
+        let wire = Wire([Reply(200, credentials), Reply(200, mfa)])
+        let client = makeClient(memory, wire)
+        let events = await client.observations()
+        let login = Task { await client.signIn(email: "ben@example.test", password: "synthetic-password") }
+        for await event in events {
+            if case .awaitingOTP = event { break }
+            if case .failed = event { throw Failure(message: "synthetic MFA flow failed before OTP") }
+        }
+        login.cancel()
+        await login.value
+        let status = await client.status
+        let requests = await wire.requests
+        try require(status == .signedOut && memory.value == nil && requests.count == 2,
+                    "caller cancellation ends OTP wait without registration")
     }
 
     private static func require(_ condition: Bool, _ message: String) throws {

@@ -64,9 +64,9 @@ actor PrimeDeviceClient: LibraryRepository {
         let id = begin(.signingIn)
         let authentication = self.authentication
         let task = Task { [weak self] in
-            try await authentication.signIn(email: email, password: password) { message in
-                guard let self else { throw CancellationError() }
-                return try await self.requestOTP(message: message, operation: id)
+            guard let owner = self else { throw CancellationError() }
+            return try await authentication.signIn(email: email, password: password) { message in
+                return try await owner.requestOTP(message: message, operation: id)
             }
         }
         authenticationTask = task
