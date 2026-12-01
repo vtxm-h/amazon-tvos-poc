@@ -11,6 +11,7 @@ struct LibraryView: View {
     let repository: any LibraryRepository
     private let favoritesStore: PrimeFavoritesStore
     private let playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
+    private let loadTitleDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)?
     private let loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)?
     private let accountAction: (() -> Void)?
     private let repositoryLabel: String
@@ -56,6 +57,7 @@ struct LibraryView: View {
     init(repository: any LibraryRepository, primeSource: any PrimeCatalogSource, provider: LibraryID, marketplace: LibraryID,
          favoritesStore: PrimeFavoritesStore = PrimeFavoritesStore(),
          playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil,
+         loadTitleDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)? = nil,
          loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)? = nil,
          repositoryLabel: String = "Demobibliothek · Fiktive Titel",
          primeUnavailableMessage: String? = nil,
@@ -64,6 +66,7 @@ struct LibraryView: View {
         self.repository = repository
         self.favoritesStore = favoritesStore
         self.playbackSessions = playbackSessions
+        self.loadTitleDetails = loadTitleDetails
         self.loadPrimeDetails = loadPrimeDetails
         self.accountAction = accountAction
         self.repositoryLabel = repositoryLabel
@@ -113,7 +116,8 @@ struct LibraryView: View {
                     PlaybackTestView().libraryBackdrop().toolbar(.hidden, for: .navigationBar)
                 case let .title(id):
                     if case let .ready(catalog) = state, let title = catalog[id] {
-                        LibraryTitleView(title: title, catalog: catalog, playbackSessions: playbackSessions)
+                        LibraryTitleView(title: title, catalog: catalog, playbackSessions: playbackSessions,
+                                         loadDetails: loadTitleDetails)
                     }
                 case let .prime(id, child):
                     if let selectedPrime, selectedPrime.id == id,
@@ -139,6 +143,13 @@ struct LibraryView: View {
             }
         }
         .task(id: retry) {
+            let trigger: String
+            if retry == 0 { trigger = "initial" }
+            else if case .failed = state { trigger = "retry" }
+            else { trigger = "refresh" }
+            if repositoryLabel.hasPrefix("Amazon.de") {
+                print("prime_library operation=load trigger=\(trigger)")
+            }
             state = .loading
             didPlaceInitialFocus = false
             do {

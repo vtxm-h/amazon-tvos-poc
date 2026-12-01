@@ -38,6 +38,7 @@ struct FairPlayPOCApp: App {
                 primeSource: UnavailablePrimeDeviceCatalog(),
                 provider: AmazonMarket.provider,
                 marketplace: AmazonMarket.germany.id,
+                loadTitleDetails: { [client] title in try await client.details(for: title) },
                 repositoryLabel: "Amazon.de · Kaufbibliothek",
                 primeUnavailableMessage: "Der Prime-Katalog ist noch nicht angebunden. Deine gekauften Filme und Staffeln findest du unter Filme und Serien.",
                 loadFailureMessage: "Die Amazon-Bibliothek konnte nicht vollständig geladen werden. Bitte erneut versuchen.",

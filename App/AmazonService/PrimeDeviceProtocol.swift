@@ -117,6 +117,7 @@ struct PrimeDeviceHTTPTransport: Sendable {
         case "/cdp/usage/v3/GetAppStartupConfig": return "startup"
         case let path where path.hasSuffix("libraryInitial/v2.js"): return "library_initial"
         case let path where path.hasSuffix("libraryNext/v2.js"): return "library_next"
+        case let path where path.hasSuffix("android/atf/v3.jstl"): return "detail"
         case let path where path.hasPrefix("/ap/"): return "signin"
         default: return "service"
         }

@@ -12,7 +12,8 @@ enum PrimeDeviceLibraryChecks {
         try await serverContextAndRoute()
         try await malformedAndRejectedResponses()
         try await noGuessingOrRepeatedPages()
-        print("PASS 5 native Prime-Bibliotheksprüfungen mit synthetischen Antworten")
+        try await artworkAndReleaseMetadata()
+        print("PASS 6 native Prime-Bibliotheksprüfungen mit synthetischen Antworten")
     }
 
     private static func liveShapedTraversal() async throws -> LibraryCatalog {
@@ -24,7 +25,7 @@ enum PrimeDeviceLibraryChecks {
                 row["asin"] = "B000000001"
                 row["compactGti"] = "amzn1.dv.gti.00000000-0000-0000-0000-000000000001"
                 row["imageUrl"] = "https://m.media-amazon.com/images/I/fixture.jpg"
-                row["releaseYear"] = 2020
+                row["publicReleaseDate"] = 1_577_836_800_000
                 row["originalTitle"] = "Synthetic original title"
             }
             return row
@@ -55,6 +56,9 @@ enum PrimeDeviceLibraryChecks {
             try require(request.httpMethod == "GET" && url.host == "atv-ps-eu.amazon.de", "DE GET only")
             try require(parameters["deviceID"] == deviceID && parameters["deviceTypeID"] == "A43PXU4ZN2AL1", "registered device reused")
             try require(request.value(forHTTPHeaderField: "Authorization") == nil, "caller owns bearer injection")
+            try require(parameters["osLocale"] == "de_DE" && parameters["uxLocale"] == "de_DE"
+                        && request.value(forHTTPHeaderField: "Accept-Language") == "de-DE,de;q=0.9",
+                        "all pages retain the requested German locale")
             if index == 0 {
                 try require(url.path.hasSuffix("libraryInitial/v2.js") && parameters["startIndex"] == nil, "initial request")
             } else {
@@ -164,6 +168,49 @@ enum PrimeDeviceLibraryChecks {
             let requests = await wire.requests
             try require(requests.count == replies.count, name + " request count")
         }
+    }
+
+    private static func artworkAndReleaseMetadata() async throws {
+        let imageBase = "https://m.media-amazon.com/images/I/"
+        var portrait = movie("portrait")
+        portrait["imageUrl"] = imageBase + "generic.jpg"
+        portrait["titleImageUrls"] = ["POSTER": imageBase + "portrait.jpg", "BOX_ART": imageBase + "box.jpg"]
+        portrait["releaseYear"] = 2021
+        portrait["publicReleaseDate"] = 1_577_836_800_000
+        portrait["runtime"] = ["valueMillis": 7_260_000]
+        var wide = movie("wide")
+        wide["heroImageUrl"] = imageBase + "hero.jpg"
+        wide["publicReleaseDate"] = "-94694400000"
+        wide["runtimeSeconds"] = 7_201
+        var legacy = movie("legacy")
+        legacy["titleImageUrls"] = ["BOX_ART": imageBase + "box.jpg", "WIDE": imageBase + "wide.jpg"]
+        legacy["releaseDate"] = 1_577_836_800_000
+        var invalid = movie("invalid")
+        invalid["imageUrl"] = "https://example.invalid/art.jpg"
+        invalid["titleImageUrls"] = ["POSTER": "http://m.media-amazon.com/insecure.jpg", "WIDE": imageBase + "valid-wide.jpg"]
+        invalid["publicReleaseDate"] = false
+        invalid["releaseDate"] = "not-a-date"
+        invalid["runtime"] = ["valueMillis": 0]
+        let wire = Fixture([try reply(["resource": [
+            "collectionItemList": [portrait, wide, legacy, invalid, movie("no-artwork")],
+            "paginationModel": NSNull()
+        ]])])
+        let catalog = try await PrimeDeviceLibrary().load(deviceID: deviceID) { try await wire.send($0) }
+        let titles = Dictionary(uniqueKeysWithValues: catalog.titles.map { ($0.amazonCatalogID!, $0) })
+        try require(titles["portrait"]?.publicPosterURL?.lastPathComponent == "portrait.jpg"
+                    && titles["portrait"]?.artworkKind == .portrait, "explicit POSTER is preferred over generic artwork")
+        try require(titles["portrait"]?.releaseYear == 2021 && titles["portrait"]?.durationMinutes == 121,
+                    "explicit release year and nested runtime are retained")
+        try require(titles["wide"]?.artworkKind == .landscape && titles["wide"]?.releaseYear == 1967
+                    && titles["wide"]?.durationMinutes == 121, "hero role and pre-1970 Unix milliseconds")
+        try require(titles["legacy"]?.artworkKind == .unknown && titles["legacy"]?.releaseYear == 2020,
+                    "BOX_ART has no assumed aspect ratio; releaseDate fallback is milliseconds")
+        try require(titles["invalid"]?.releaseYear == nil && titles["invalid"]?.durationMinutes == nil
+                    && titles["invalid"]?.artworkKind == .landscape
+                    && titles["invalid"]?.publicPosterURL?.lastPathComponent == "valid-wide.jpg",
+                    "invalid optional metadata does not hide a valid later image")
+        try require(titles["no-artwork"]?.publicPosterURL == nil && titles["no-artwork"]?.artworkKind == nil,
+                    "missing artwork has no fabricated role")
     }
 
     private static func movie(_ id: String) -> [String: Any] {

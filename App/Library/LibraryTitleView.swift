@@ -12,14 +12,39 @@ struct LibraryTitleView: View {
     let title: LibraryTitle
     let catalog: LibraryCatalog
     var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
+    var loadDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)?
     var prime: PrimeDetailPresentation?
     var childRoute: (LibraryID) -> LibraryRoute = { .title($0) }
     @Environment(\.dismiss) private var dismiss
     @StateObject private var engine = NativeVideoPlayer()
     @State private var activePlayback: TitlePlaybackSession<LibraryPlaybackSelection>.Provider?
+    @State private var details: LibraryTitleDetails?
+    @State private var detailLoading = false
+    @State private var detailFailed = false
+    @State private var detailRetry = 0
+    @State private var synopsisState: (request: SynopsisRequest, value: LibrarySynopsis?)?
+    @State private var showsOriginalSynopsis = false
     @FocusState private var playFocused: Bool
     @FocusState private var backFocused: Bool
     @FocusState private var favoriteFocused: Bool
+    @FocusState private var originalSynopsisFocused: Bool
+    @FocusState private var detailRetryFocused: Bool
+
+    private struct DetailRequest: Hashable {
+        let title: LibraryID
+        let retry: Int
+    }
+
+    private struct SynopsisRequest: Hashable {
+        let title: LibraryID
+        let detail: String?
+        let fallback: String?
+    }
+
+    private var currentDetails: LibraryTitleDetails? { details?.titleID == title.id ? details : nil }
+    private var synopsisRequest: SynopsisRequest {
+        SynopsisRequest(title: title.id, detail: currentDetails?.synopsis, fallback: title.synopsis)
+    }
 
     var body: some View {
         ScrollView {
@@ -68,6 +93,31 @@ struct LibraryTitleView: View {
             activePlayback?.close()
             activePlayback = nil
         })
+        .task(id: DetailRequest(title: title.id, retry: detailRetry)) {
+            guard let loadDetails else { return }
+            if currentDetails != nil && detailRetry == 0 { return }
+            detailLoading = true
+            detailFailed = false
+            do {
+                let result = try await loadDetails(title)
+                try Task.checkCancellation()
+                guard result.titleID == title.id else { throw PrimeDeviceError.invalidResponse }
+                details = result
+            } catch is CancellationError {
+                return
+            } catch {
+                if Task.isCancelled { return }
+                detailFailed = true
+            }
+            detailLoading = false
+        }
+        .task(id: synopsisRequest) {
+            let request = synopsisRequest
+            let presentation = LibrarySynopsis.preferred(detail: request.detail, fallback: request.fallback)
+            guard !Task.isCancelled else { return }
+            synopsisState = (request, presentation)
+        }
+        .onChange(of: title.id) { showsOriginalSynopsis = false }
     }
 
     private var metadata: some View {
@@ -84,14 +134,26 @@ struct LibraryTitleView: View {
                     .font(.system(size: 28))
                     .foregroundStyle(LibraryStyle.muted)
             }
-            Text([title.installmentLabel, title.releaseYear.map(String.init), title.durationMinutes.map { "\($0) Min." }, title.edition?.name]
+            Text([title.installmentLabel, (currentDetails?.releaseYear ?? title.releaseYear).map(String.init),
+                  (currentDetails?.durationMinutes ?? title.durationMinutes).map { "\($0) Min." }, title.edition?.name]
                 .compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 25, weight: .medium))
                 .foregroundStyle(LibraryStyle.muted)
-            if let synopsis = title.synopsis {
-                Text(synopsis)
-                    .font(.system(size: 27))
-                    .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("library-detail-metadata")
+            if let details = currentDetails {
+                extendedMetadata(details)
+            }
+            synopsis
+            if detailLoading {
+                ProgressView("Weitere Filmdaten werden geladen …")
+                    .font(.system(size: 22))
+            } else if detailFailed {
+                Text("Weitere Filmdaten sind gerade nicht erreichbar.")
+                    .font(.system(size: 22))
+                    .foregroundStyle(LibraryStyle.muted)
+                Button("Details erneut laden") { detailRetry += 1 }
+                    .buttonStyle(LibraryControlStyle(focused: detailRetryFocused))
+                    .focused($detailRetryFocused)
             }
             VStack(alignment: .leading, spacing: 7) {
                 let purchases = catalog.purchases(for: title.id)
@@ -142,6 +204,48 @@ struct LibraryTitleView: View {
             }
         }
         .frame(maxWidth: 1060, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var synopsis: some View {
+        if synopsisState?.request == synopsisRequest, let presentation = synopsisState?.value {
+            if presentation.isGerman || showsOriginalSynopsis {
+                Text(presentation.text)
+                    .font(.system(size: 27))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("library-detail-synopsis")
+            }
+            if !presentation.isGerman {
+                Button(showsOriginalSynopsis ? "Originalbeschreibung ausblenden" : "Originalbeschreibung anzeigen") {
+                    showsOriginalSynopsis.toggle()
+                }
+                .buttonStyle(LibraryControlStyle(focused: originalSynopsisFocused))
+                .focused($originalSynopsisFocused)
+                .accessibilityIdentifier("library-detail-original-synopsis")
+            }
+        }
+    }
+
+    private func extendedMetadata(_ details: LibraryTitleDetails) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let rating = details.imdbRating {
+                HStack(spacing: 16) {
+                    Label("IMDb \(rating.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "de_DE")))) / 10",
+                          systemImage: "star.fill")
+                        .foregroundStyle(LibraryStyle.accent)
+                    if let count = details.imdbRatingCount, count > 0 {
+                        Text("\(count.formatted(.number.locale(Locale(identifier: "de_DE")))) Bewertungen")
+                            .foregroundStyle(LibraryStyle.muted)
+                    }
+                }
+                .accessibilityIdentifier("library-detail-imdb")
+            }
+            if let ageRating = details.ageRating { Text("Altersfreigabe: \(ageRating)") }
+            if !details.genres.isEmpty { Text(details.genres.joined(separator: " · ")) }
+            if !details.directors.isEmpty { Text("Regie: \(details.directors.joined(separator: ", "))") }
+        }
+        .font(.system(size: 24))
+        .foregroundStyle(LibraryStyle.muted)
     }
 
     private var purchaseLabel: String {

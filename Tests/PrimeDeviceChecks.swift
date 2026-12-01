@@ -17,6 +17,10 @@ struct PrimeDeviceChecks {
             try await PrimeDeviceLibraryChecks.run()
             progress("RUN native Prime client lifecycle fixtures")
             try await PrimeDeviceClientChecks.run()
+            progress("RUN native Prime detail fixtures")
+            try await PrimeDeviceDetailsChecks.run()
+            progress("RUN local synopsis language checks")
+            try LibrarySynopsisChecks.run()
         } catch {
             // These checks use synthetic fixtures exclusively, never live account data.
             print("FAIL native Prime device checks: \(error)")

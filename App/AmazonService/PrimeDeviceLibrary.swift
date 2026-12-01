@@ -126,6 +126,7 @@ struct PrimeDeviceLibrary: Sendable {
         request.httpMethod = "GET"
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("utf-8", forHTTPHeaderField: "Accept-Charset")
+        request.setValue("de-DE,de;q=0.9", forHTTPHeaderField: "Accept-Language")
         request.setValue("com.amazon.avod.thirdpartyclient", forHTTPHeaderField: "X-Requested-With")
         request.setValue("Dalvik/2.1.0 (Linux; U; Android 11; SHIELD Android TV RQ1A.210105.003)", forHTTPHeaderField: "User-Agent")
         return request
@@ -254,6 +255,8 @@ struct PrimeDeviceLibrary: Sendable {
         var synopsis: String?
         var minutes: Int?
         var poster: URL?
+        var artworkKind: LibraryTitle.ArtworkKind
+        var artworkSource: String?
         var number: Int?
 
         func merging(_ other: Entry) throws -> Entry {
@@ -272,7 +275,11 @@ struct PrimeDeviceLibrary: Sendable {
             result.year = year ?? other.year
             result.synopsis = synopsis ?? other.synopsis
             result.minutes = minutes ?? other.minutes
-            result.poster = poster ?? other.poster
+            if poster == nil || (artworkKind != .portrait && other.artworkKind == .portrait) {
+                result.poster = other.poster
+                result.artworkKind = other.artworkKind
+                result.artworkSource = other.artworkSource
+            }
             result.number = number ?? other.number
             return result
         }
@@ -378,10 +385,32 @@ struct PrimeDeviceLibrary: Sendable {
         var minutes = integer(model["durationMinutes"], range: 1...10_000)
         if minutes == nil, let seconds = integer(model["runtimeSeconds"], range: 1...600_000) { minutes = (seconds + 59) / 60 }
         if minutes == nil, let milliseconds = integer(model["runtimeMillis"], range: 1...600_000_000) { minutes = (milliseconds + 59_999) / 60_000 }
+        if minutes == nil, let runtime = model["runtime"] as? [String: Any],
+           let milliseconds = integer(runtime["valueMillis"], range: 1...600_000_000) {
+            minutes = (milliseconds + 59_999) / 60_000
+        }
+        let artwork = poster(model)
         return Entry(id: id, title: title, kind: kind, identifiers: identifiers, relationships: relationships,
-                     originalTitle: text(model["originalTitle"]), year: integer(model["releaseYear"], range: 1800...2200),
-                     synopsis: text(model["synopsis"]) ?? text(model["plot"]), minutes: minutes, poster: poster(model),
+                     originalTitle: text(model["originalTitle"]), year: releaseYear(model),
+                     synopsis: text(model["synopsis"]) ?? text(model["plot"]), minutes: minutes, poster: artwork?.url,
+                     artworkKind: artwork?.kind ?? .unknown, artworkSource: artwork?.source,
                      number: kind == .season ? seasonNumber : kind == .episode ? episodeNumber : nil)
+    }
+
+    private static func releaseYear(_ model: [String: Any]) -> Int? {
+        if let year = integer(model["releaseYear"], range: 1800...2200) { return year }
+        // The Android references supply these two dates as Unix milliseconds.
+        // Preserve negative timestamps for films released before 1970.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        for field in ["publicReleaseDate", "releaseDate"] {
+            guard let raw = text(model[field]), let milliseconds = Double(raw),
+                  milliseconds.isFinite, milliseconds != 0,
+                  (-5_364_662_400_000.0...7_289_654_400_000.0).contains(milliseconds) else { continue }
+            let year = calendar.component(.year, from: Date(timeIntervalSince1970: milliseconds / 1_000))
+            if (1800...2200).contains(year) { return year }
+        }
+        return nil
     }
 
     private static func catalog(_ entries: [Entry]) throws -> LibraryCatalog {
@@ -410,7 +439,7 @@ struct PrimeDeviceLibrary: Sendable {
                 else { return nil }
                 return LibraryProviderID(namespace: namespace, value: value, marketplace: "DE")
             }).sorted { ($0.namespace.rawValue, $0.value) < ($1.namespace.rawValue, $1.value) }
-            return LibraryTitle(
+            var title = LibraryTitle(
                 id: localID(entry.id), kind: entry.kind, title: entry.title, originalTitle: entry.originalTitle,
                 releaseYear: entry.year, edition: nil, synopsis: entry.synopsis, durationMinutes: entry.minutes,
                 poster: nil, providerIDs: providers, parentID: linkedParent, number: entry.number,
@@ -418,20 +447,49 @@ struct PrimeDeviceLibrary: Sendable {
                 inCustomerLibrary: true, amazonCatalogID: entry.id,
                 amazonIdentifiers: entry.identifiers.merging(entry.relationships) { first, _ in first }
             )
+            title.artworkKind = entry.poster == nil ? nil : entry.artworkKind
+            return title
         }
-        return try LibraryCatalog(source: source, titles: titles, acquisitions: [])
+        let catalog = try LibraryCatalog(source: source, titles: titles, acquisitions: [])
+        // Counts and fixed field names describe source coverage without exposing titles or image URLs.
+        let imageSources = Dictionary(grouping: entries, by: { $0.artworkSource ?? "none" })
+            .mapValues(\.count).sorted { $0.key < $1.key }
+            .map { "\($0.key):\($0.value)" }.joined(separator: ",")
+        let years = entries.filter { $0.year != nil }.count
+        let durations = entries.filter { $0.minutes != nil }.count
+        print("prime_library operation=metadata_summary titles=\(entries.count) years=\(years) durations=\(durations) artwork_sources=\(imageSources)")
+        return catalog
     }
 
-    private static func poster(_ model: [String: Any]) -> URL? {
+    private struct Artwork {
+        let url: URL
+        let kind: LibraryTitle.ArtworkKind
+        let source: String
+    }
+
+    private static func poster(_ model: [String: Any]) -> Artwork? {
         let image = model["image"] as? [String: Any] ?? [:]
         let urls = model["titleImageUrls"] as? [String: Any] ?? [:]
-        let candidates = [image["url"], model["imageUrl"]] + ["BOX_ART", "COVER", "POSTER", "LEGACY", "WIDE"].map { urls[$0] }
-            + [model["heroImageUrl"], model["titleImageUrl"], model["imagePack"]]
-        return candidates.compactMap { text($0) }.compactMap { URL(string: $0) }.first { url in
+        // POSTER is the explicit portrait role in the reference. Generic BOX_ART,
+        // COVER and LEGACY fields do not establish an aspect ratio by themselves.
+        let candidates: [(String, Any?, LibraryTitle.ArtworkKind)] = [
+            ("POSTER", urls["POSTER"], .portrait),
+            ("image.url", image["url"], .unknown), ("imageUrl", model["imageUrl"], .unknown),
+            ("BOX_ART", urls["BOX_ART"], .unknown), ("COVER", urls["COVER"], .unknown),
+            ("LEGACY", urls["LEGACY"], .unknown), ("LEGACY_PRIME", urls["LEGACY_PRIME"], .unknown),
+            ("WIDE", urls["WIDE"], .landscape), ("WIDE_PRIME", urls["WIDE_PRIME"], .landscape),
+            ("heroImageUrl", model["heroImageUrl"], .landscape),
+            ("titleImageUrl", model["titleImageUrl"], .unknown), ("imagePack", model["imagePack"], .unknown)
+        ]
+        for (source, raw, kind) in candidates {
+            guard let raw = text(raw), let url = URL(string: raw) else { continue }
             guard url.scheme == "https", let host = url.host?.lowercased(),
-                  host == "media-amazon.com" || host.hasSuffix(".media-amazon.com") else { return false }
-            return url.user == nil && url.password == nil && url.port == nil && url.query == nil && url.fragment == nil && url.path.count > 1
+                  host == "media-amazon.com" || host.hasSuffix(".media-amazon.com"),
+                  url.user == nil, url.password == nil, url.port == nil, url.query == nil,
+                  url.fragment == nil, url.path.count > 1 else { continue }
+            return Artwork(url: url, kind: kind, source: source)
         }
+        return nil
     }
 
     private static func scalar(_ value: Any?) -> String? {

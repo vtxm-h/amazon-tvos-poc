@@ -5,6 +5,7 @@ enum PrimeDeviceClientChecks {
     private static let startup = #"{"territoryConfig":{"avMarketplace":"A1PA6795UKMFR9"}}"#
     private static let renewed = #"{"access_token":"renewed-access","refresh_token":"rotated-refresh","expires_in":3600}"#
     private static let library = #"{"resource":{"collectionItemList":[{"id":"fixture-movie","title":"Synthetic movie","contentType":"MOVIE"}],"paginationModel":null}}"#
+    private static let detail = #"{"resource":{"title":"Synthetic movie","catalogId":"fixture-movie","synopsis":"Deutsche Testbeschreibung","releaseDate":1577836800000,"runtimeSeconds":7200}}"#
 
     static func run() async throws {
         try await emptyStore()
@@ -14,7 +15,9 @@ enum PrimeDeviceClientChecks {
         try await libraryAfterLogoutCannotReturnAccountData()
         try await startupFailurePreservesRegistration()
         try await cancellingCallerEndsOTPWait()
-        print("PASS 7 native Prime-Sitzungsprüfungen mit isolierten Antworten")
+        try await detailsReuseRegisteredSessionAndCache()
+        try await detailsAfterLogoutCannotReturnAccountData()
+        print("PASS 9 native Prime-Sitzungsprüfungen mit isolierten Antworten")
     }
 
     private static func session(expired: Bool = false) -> PrimeDeviceSession {
@@ -138,6 +141,57 @@ enum PrimeDeviceClientChecks {
 
     private static func require(_ condition: Bool, _ message: String) throws {
         if !condition { throw Failure(message: message) }
+    }
+
+    private static func detailsReuseRegisteredSessionAndCache() async throws {
+        let memory = Memory(session())
+        let wire = Wire([Reply(200, startup), Reply(200, detail)])
+        let client = makeClient(memory, wire)
+        let title = detailTitle()
+        await client.restore()
+        let first = try await client.details(for: title)
+        let second = try await client.details(for: title)
+        let requests = await wire.requests
+        try require(first == second && first.titleID == title.id, "same title reuses cached detail result")
+        try require(first.releaseYear == 2020 && first.durationMinutes == 120
+                    && first.synopsis == "Deutsche Testbeschreibung", "detail fields reach the client")
+        try require(requests.count == 2, "second detail opening must not make another HTTP request")
+        let request = requests[1]
+        let item = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
+            .first(where: { $0.name == "itemId" })?.value
+        try require(request.url?.path.hasSuffix("android/atf/v3.jstl") == true && item == "fixture-movie",
+                    "detail request preserves the selected Amazon title ID")
+        try require(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-access",
+                    "detail request uses the existing registered session")
+    }
+
+    private static func detailsAfterLogoutCannotReturnAccountData() async throws {
+        let pause = Pause()
+        let memory = Memory(session())
+        let wire = Wire([Reply(200, startup), Reply(200, detail, pause: pause)])
+        let client = makeClient(memory, wire)
+        await client.restore()
+        let title = detailTitle()
+        let load = Task { try await client.details(for: title) }
+        await pause.waitUntilEntered()
+        await client.signOut()
+        await pause.release()
+        do {
+            _ = try await load.value
+            throw Failure(message: "late detail data was returned after logout")
+        } catch is CancellationError {}
+        let status = await client.status
+        let requests = await wire.requests
+        try require(status == .signedOut && memory.value == nil && requests.count == 2,
+                    "late detail response cannot restore session or send follow-up requests")
+    }
+
+    private static func detailTitle() -> LibraryTitle {
+        LibraryTitle(id: LibraryID("fixture-local-movie"), kind: .movie, title: "Synthetic movie",
+            originalTitle: nil, releaseYear: nil, edition: nil, synopsis: nil, durationMinutes: nil,
+            poster: nil, providerIDs: nil, parentID: nil, number: nil,
+            entitlement: .unknown, playbackAvailability: .unknown, inCustomerLibrary: true,
+            amazonCatalogID: "fixture-movie", amazonIdentifiers: ["catalogId": "fixture-movie"])
     }
 
     private final class Memory: @unchecked Sendable {

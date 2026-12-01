@@ -56,6 +56,10 @@ struct LibraryTitle: Decodable, Equatable, Identifiable, Sendable {
         case dusk, ember, tide, moss, violet, frost
     }
 
+    enum ArtworkKind: String, Decodable, Sendable {
+        case portrait, landscape, unknown
+    }
+
     enum Entitlement: String, Decodable, Sendable {
         case unknown, confirmed, denied
     }
@@ -89,6 +93,20 @@ struct LibraryTitle: Decodable, Equatable, Identifiable, Sendable {
     var inCustomerLibrary: Bool? = nil
     var amazonCatalogID: String? = nil
     var amazonIdentifiers: [String: String]? = nil
+    var artworkKind: ArtworkKind? = nil
+}
+
+/// Optional title metadata returned when the user opens a library item.
+struct LibraryTitleDetails: Equatable, Sendable {
+    let titleID: LibraryID
+    var releaseYear: Int? = nil
+    var durationMinutes: Int? = nil
+    var synopsis: String? = nil
+    var ageRating: String? = nil
+    var genres: [String] = []
+    var directors: [String] = []
+    var imdbRating: Double? = nil
+    var imdbRatingCount: Int? = nil
 }
 
 struct LibraryAcquisition: Decodable, Equatable, Sendable {

@@ -44,7 +44,7 @@ struct LibraryPoster: View {
     var body: some View {
         Rectangle()
             .fill(.clear)
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
+            .aspectRatio(title.publicPosterURL == nil ? 2.0 / 3.0 : 3.0 / 4.0, contentMode: .fit)
             .overlay {
                 GeometryReader { geometry in
                     let width = geometry.size.width
@@ -124,7 +124,7 @@ private struct CachedLibraryPoster: View {
         ZStack {
             if let image {
                 Image(decorative: image.bitmap, scale: 1)
-                    .resizable().scaledToFill()
+                    .resizable().scaledToFit()
                     .frame(width: width, height: height)
                     .clipped()
             }
