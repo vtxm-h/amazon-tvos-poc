@@ -218,6 +218,97 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
             self.assertIn("result=session_check_complete", output.getvalue())
             self.assertNotIn("registration_and_startup_complete", output.getvalue())
 
+    def test_library_request_uses_registered_device_and_reference_parameters(self):
+        session = login.DeviceSession("library-access-secret", "refresh-secret", "c" * 32,
+                                      3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+        body = {"resource": {"collections": [{"collectionItemList": [
+            {"model": {"catalogId": "movie-1", "title": "Fixture Movie", "contentType": "Feature"}}]}]}}
+        transport = ScriptedTransport([(200, {}, body), (200, {}, body)])
+        login.read_library_page(transport, session)
+        login.read_library_page(transport, session, 20)
+        initial, following = transport.requests
+        self.assertEqual(initial[1], "GET")
+        self.assertEqual(urlsplit(initial[2]).hostname, "atv-ps-eu.amazon.de")
+        self.assertTrue(urlsplit(initial[2]).path.endswith("library/libraryInitial/v2.js"))
+        query = parse_qs(urlsplit(initial[2]).query)
+        self.assertEqual(query["deviceID"], ["c" * 32])
+        self.assertEqual(query["deviceTypeID"], ["A43PXU4ZN2AL1"])
+        self.assertEqual(query["firmware"], ["fmw:22-app:3.0.351.3955"])
+        self.assertEqual(query["softwareVersion"], ["351"])
+        self.assertEqual(query["featureScheme"], ["mobile-android-features-v13-hdr"])
+        self.assertEqual(query["uxLocale"], ["de_DE"])
+        for absent in ("startIndex", "serviceToken", "pageSize", "marketplaceID"):
+            self.assertNotIn(absent, query)
+        self.assertEqual(initial[3]["Authorization"], "Bearer library-access-secret")
+        self.assertNotIn("x-gasc-enabled", initial[3])
+        self.assertTrue(urlsplit(following[2]).path.endswith("library/libraryNext/v2.js"))
+        self.assertEqual(parse_qs(urlsplit(following[2]).query)["startIndex"], ["20"])
+
+    def test_library_parser_keeps_title_groups_and_identifier_sources(self):
+        episode = {"model": {"compactGti": "gti-episode", "asin": "B000TEST01", "title": "Original episode name",
+                             "contentType": "Episode", "seasonNumber": 2, "episodeNumber": 4,
+                             "linkAction": {"seriesTitleId": "show-1"}, "licenseUrl": "secret-url"}}
+        document = {"resource": {"titles": [
+            {"collectionItemList": [episode, episode], "paginationModel": {"parameters": {"serviceToken": "secret-cursor"}}},
+            {"collectionItemList": [{"titleId": "season-2", "title": "Original season title", "seasonNumber": 2}]}
+        ], "dataWidgetModels": [{"widgetType": "header"}]}}
+        page = login.parse_library_page(document, 0)
+        self.assertEqual(page["result"], "page_received")
+        self.assertEqual(page["raw_nodes"], 4)
+        self.assertEqual(page["parsed_nodes"], 3)
+        self.assertEqual(page["identical_duplicates"], 1)
+        self.assertEqual(page["unique_title_ids"], 2)
+        first, second = page["items"]
+        self.assertEqual(first["id_source"], "compactGti")
+        self.assertEqual(first["identifiers"]["asin"], "B000TEST01")
+        self.assertEqual(first["title"], "Original episode name")
+        self.assertEqual(first["linkAction.seriesTitleId"], "show-1")
+        self.assertNotIn("contentType", second)
+        self.assertEqual(second["title"], "Original season title")
+        self.assertEqual(page["scope"], "single_requested_page")
+        self.assertNotIn("secret-url", json.dumps(page))
+        self.assertNotIn("secret-cursor", json.dumps(page))
+
+    def test_library_http_and_schema_failure_are_not_empty_library(self):
+        session = login.DeviceSession("access", "refresh", "d" * 32, 3600, int(time.time()) + 3600,
+                                      marketplace=login.MARKETPLACE_DE)
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(login.FlowError) as raised:
+            login.read_library_page(ScriptedTransport([(403, {}, {"error": "access_denied"})]), session)
+        self.assertEqual(raised.exception.reason, "http_error")
+        unknown = login.parse_library_page({"resource": {"unexpected": []}}, 0)
+        self.assertEqual(unknown["result"], "no_parseable_titles")
+        no_marker = login.parse_library_page({"resource": {"titles": [], "dataWidgetModels": []}}, 0)
+        self.assertEqual(no_marker["result"], "no_parseable_titles")
+        explicit_empty = login.parse_library_page({"resource": {"titles": [], "dataWidgetModels": [
+            {"textType": "EMPTY_CUSTOMER_LIST"}]}}, 0)
+        self.assertEqual(explicit_empty["result"], "empty_customer_list")
+
+    def test_library_command_reuses_session_and_exports_only_selected_metadata(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "device-session.json"
+            original = login.DeviceSession("access-token-secret", "refresh-token-secret", "e" * 32,
+                                           3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+            login.save_session(session_path, original)
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, {"resource": {"collectionItemList": [
+                {"catalogId": "movie-1", "title": "Fixture Movie", "contentType": "Feature",
+                 "playbackAction": {"licenseUrl": "secret-signed-url"}}]}})])
+            output = io.StringIO()
+            with patch.object(login, "Transport", return_value=transport), contextlib.redirect_stdout(output):
+                self.assertEqual(login.main(["library", "--session", str(session_path)]), 0)
+            saved = Path(folder) / "library-page-0.json"
+            self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
+            page = json.loads(saved.read_text())
+            self.assertEqual(page["items"][0]["title"], "Fixture Movie")
+            restored = login.load_session(session_path)
+            self.assertEqual(restored.device_id, original.device_id)
+            self.assertEqual(restored.refresh_token, original.refresh_token)
+            self.assertEqual(restored.access_token, original.access_token)
+            self.assertEqual(len(transport.requests), 2)
+            self.assertIn("result=library_page_read", output.getvalue())
+            for secret in ("access-token-secret", "refresh-token-secret", "secret-signed-url", original.device_id):
+                self.assertNotIn(secret, saved.read_text())
+                self.assertNotIn(secret, output.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

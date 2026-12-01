@@ -2,7 +2,7 @@
 
 This tool implements ScriptGod's existing SHIELD-reference login and device registration using Python 3.9+ and the standard library. It is an executable local experiment, not a replacement for the tvOS app.
 
-**Live result, 2026-12-01:** The user completed login and MFA on the Mac with code commit `48fb6e3dec815994f2b56b1a3906a7eafd29ae4f`. Amazon returned HTTP 200 from device registration; the tool parsed and saved the bearer tokens and then received the DE marketplace from `GetAppStartupConfig`. The sanitized terminal transcript is recorded below. Token renewal, purchase-library retrieval and native FairPlay playback are separate operations and were not exercised in this run.
+**Live results, 2026-12-01:** The user completed login and MFA on the Mac with code commit `48fb6e3dec815994f2b56b1a3906a7eafd29ae4f`. Amazon returned HTTP 200 from device registration; the tool parsed and saved the bearer tokens and then received the DE marketplace from `GetAppStartupConfig`. In a subsequent process, the user loaded that saved session and successfully renewed its access token (`refresh http=200`), followed by another DE startup response, without entering credentials again. Both sanitized terminal transcripts are recorded below. Library retrieval is the newly implemented next operation; no live library result or native FairPlay result is claimed here.
 
 ## Run on the Mac
 
@@ -44,6 +44,30 @@ On macOS the default session file is:
 
 It is a local JSON file with mode `0600`, written atomically outside the checkout. It contains credentials and must not be shared. This experiment does not claim Keychain storage; the eventual native implementation should keep device identity and service credentials together in a separate Keychain entry. A custom file can be selected with `--session /absolute/path/device-session.json`.
 
+### Read the first library page
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_device_login.py library
+```
+
+This command reuses the saved device session, refreshes it first if near expiry, checks the marketplace, and makes ScriptGod's exact DE `libraryInitial/v2.js` request with the stored device serial. It prints the count and up to ten returned titles, then saves the selected library metadata to:
+
+```text
+~/Library/Application Support/PrimeTVPOC/library-page-0.json
+```
+
+The export preserves the original title, all recognized title identifiers with their source fields, content type when supplied, and series/season/episode relationship fields. It contains no access token, refresh token, device serial, signed playback URL or raw HTTP body. Response-shape diagnostics retain field names and list counts for interpreting a new response format. Identical normalized entries are deduplicated; differing metadata for the same ID is retained.
+
+The source-backed explicit next-page request is also available:
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_device_login.py library --start-index 20
+```
+
+This selects `libraryNext/v2.js` with the supplied index. The index above is only a usage example; do not infer it from filtered or deduplicated title counts. The command reads **one requested page** and does not declare a complete purchase inventory. ScriptGod's library UI uses a local item-count heuristic, while its server-cursor parsing is implemented for different watchlist/home endpoints. We will use the actual nonempty library response to establish reliable continuation rather than importing those other endpoint contracts.
+
+`EMPTY_CUSTOMER_LIST` is recognized as an explicit empty-list marker. A successful HTTP response with an unknown structure is reported as `no_parseable_titles`, with sanitized shape diagnostics saved, rather than as an empty account. A title returned by the library is not converted into a fabricated purchase receipt, purchase date or Prime-subscription entitlement.
+
 ## Interpret the result
 
 The useful observations are the actual HTTP status for each operation and, after success:
@@ -58,7 +82,7 @@ These lines now match the successful user-run transcript recorded below. When a 
 
 HTTP failures are reported without printing entire server response bodies, redirect URLs, authorization codes or tokens. Recognized API error codes are reported from a small fixed set; unknown codes are `unclassified`. Messages from designated login error containers can be printed as a bounded, redacted `amazon_message`. Generic alert classes, inline validation placeholders and `noscript` content are not treated as server rejection. A usable first sign-in form is submitted once before response errors are evaluated, as in ScriptGod. `login_page step=mfa` means an active OTP input was found, and `phase` distinguishes before/after credential submission. An active MFA form takes precedence over generic error text. Enter the TOTP code separately when prompted.
 
-This tool does not retrieve the purchase library, request a playback manifest, request a DRM license, or prove that the Android-reference session can obtain an Apple FairPlay playback context.
+The `library` command reads one page of returned library entries. It does not request a playback manifest or DRM license, or prove that the Android-reference session can obtain an Apple FairPlay playback context.
 
 ## Relationship to the current native app
 
@@ -66,7 +90,7 @@ Base project commit: `4829f03c313007b36ad9dbafa02e07c9bc80a858`, branch `feature
 
 That commit implements the separate LWA profile flow and accepts an optional `AuthorizedPrimeVideoSession` provider; it does not implement this device registration. Its pushed auth probe also has no `--purchase-library` command. The experiment is not wired to that nonexistent command.
 
-Device registration is now supported by a successful user-run result. The immediate next check is renewal of that same saved session using `refresh`, without another credential login or a newly generated device identity. The next native change is a direct device-session sign-in path with its own credential store. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
+Device registration and renewal of the same saved session are now supported by successful user-run results. The next operation is the first actual library-page read. The next native change is a direct device-session sign-in path with its own credential store. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
 
 ## Source and validation
 
@@ -87,7 +111,7 @@ Run the bounded offline checks:
 python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v
 ```
 
-Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. They make no network calls.
+Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. They make no network calls.
 
 ### First user-run observation, 2026-12-01
 
@@ -117,10 +141,23 @@ The code only prints `register result=tokens_saved` after it has decoded the reg
 
 This establishes a working device login and registration using the SHIELD reference profile for this account/run, without an independent LWA profile login. It does not mean a physical SHIELD was used or that the native tvOS service adapter is already connected. The transcript contains no `/auth/token`, library, manifest or license request.
 
-Next command on the same Mac, using the existing script and session:
+The subsequently executed command on the same Mac, using the existing script and session, was:
 
 ```bash
 python3 /tmp/prime-device-login.py refresh
 ```
 
-The expected new observations are `operation=refresh http=200`, `operation=refresh result=tokens_saved` and another DE startup response. Until the user supplies that result, renewal remains unverified live.
+### Successful user-run renewal, 2026-12-01
+
+Evidence source: the terminal output supplied by the user after running the `refresh` command above. No new login or MFA input appeared:
+
+```text
+operation=session result=loaded
+operation=refresh http=200
+operation=refresh result=tokens_saved
+operation=startup http=200
+operation=startup result=marketplace_received marketplace=A1PA6795UKMFR9 market=DE
+operation=experiment result=session_check_complete
+```
+
+This confirms loading the saved session in a new process, exchanging its refresh token at the selected identity domain, persisting the returned access token/expiry and receiving the DE startup response afterward. The implementation retains the registered device serial. It does not measure unlimited session lifetime or a device reboot. The new `library` command is implemented and checked locally; its first real account result is pending.

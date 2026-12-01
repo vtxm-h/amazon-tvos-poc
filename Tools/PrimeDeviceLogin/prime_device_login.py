@@ -39,9 +39,10 @@ DEVICE_MODEL = "mdarcy/nvidia/SHIELD Android TV"
 OS_VERSION = "NVIDIA/mdarcy/mdarcy:11/RQ1A.210105.003/7094531_2971.7725:user/release-keys"
 USER_AGENT = "Dalvik/2.1.0 (Linux; U; Android 11; SHIELD Android TV RQ1A.210105.003)"
 LOGIN_HOSTS = {"www.amazon.com", "amazon.com", "www.amazon.de", "amazon.de"}
-API_HOSTS = {"api.amazon.com", "api.amazon.de", "atv-ps.amazon.com"}
+API_HOSTS = {"api.amazon.com", "api.amazon.de", "atv-ps.amazon.com", "atv-ps-eu.amazon.de"}
 MARKETPLACE_DE = "A1PA6795UKMFR9"
 STARTUP_URL = "https://atv-ps.amazon.com/cdp/usage/v3/GetAppStartupConfig"
+LIBRARY_BASE = "https://atv-ps-eu.amazon.de/cdp/mobile/getDataByTransform/v1/dv-android/library/"
 SUPPORTED_LOCALES = "da_DK,de_DE,en_US,en_GB,es_ES,fr_FR,it_IT,ja_JP,ko_KR,nl_NL,pl_PL,pt_BR,pt_PT,ru_RU,sv_SE,tr_TR,zh_CN,zh_TW"
 BASE_HEADERS = {"User-Agent": USER_AGENT, "Accept-Charset": "utf-8"}
 LOGIN_HEADERS = {
@@ -478,19 +479,173 @@ def read_marketplace(transport, session: DeviceSession) -> None:
            market="DE" if marketplace == MARKETPLACE_DE else "OTHER")
 
 
+def library_request_url(session: DeviceSession, start_index: int = 0) -> str:
+    if session.marketplace != MARKETPLACE_DE:
+        raise FlowError("library", "unsupported_marketplace")
+    if start_index < 0:
+        raise FlowError("library", "invalid_start_index")
+    params = {
+        "deviceTypeID": DEVICE_TYPE, "firmware": "fmw:22-app:3.0.351.3955",
+        "softwareVersion": "351", "priorityLevel": "2", "format": "json",
+        "featureScheme": "mobile-android-features-v13-hdr", "deviceID": session.device_id,
+        "version": "1", "screenWidth": "sw1600dp", "osLocale": "de_DE", "uxLocale": "de_DE",
+        "supportsPKMZ": "false", "isLiveEventsV2OverrideEnabled": "true",
+        "swiftPriorityLevel": "critical", "supportsCategories": "true",
+    }
+    transform = "libraryInitial/v2.js"
+    if start_index > 0:
+        transform = "libraryNext/v2.js"
+        params["startIndex"] = str(start_index)
+    return LIBRARY_BASE + transform + "?" + urllib.parse.urlencode(params)
+
+
+def library_text(value) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return None
+
+
+def library_item(element) -> dict | None:
+    if not isinstance(element, dict):
+        return None
+    model = element["model"] if isinstance(element.get("model"), dict) else element
+    title = library_text(model.get("title"))
+    link = model.get("linkAction") if isinstance(model.get("linkAction"), dict) else {}
+    candidates = [(key, model.get(key)) for key in ("catalogId", "compactGti", "titleId")]
+    candidates += [("linkAction.titleId", link.get("titleId"))]
+    candidates += [(key, model.get(key)) for key in ("id", "asin")]
+    identifiers = {key: value for key, raw in candidates if (value := library_text(raw)) is not None}
+    if not title or not identifiers:
+        return None
+    source_field = next(iter(identifiers))
+    item = {"id": identifiers[source_field], "id_source": source_field,
+            "identifiers": identifiers, "title": title}
+    # Keep original content types and names. Missing metadata stays missing.
+    for key in ("contentType", "seasonNumber", "number", "episodeNumber", "showId", "seriesId",
+                "showTitleId", "seasonId", "seasonTitleId"):
+        value = library_text(model.get(key))
+        if value is not None:
+            item[key] = value
+    if library_text(link.get("seriesTitleId")) is not None:
+        item["linkAction.seriesTitleId"] = library_text(link["seriesTitleId"])
+    show = model.get("show")
+    if isinstance(show, dict) and library_text(show.get("titleId")) is not None:
+        item["show.titleId"] = library_text(show["titleId"])
+    return item
+
+
+def shape_keys(value) -> list[str]:
+    if not isinstance(value, dict):
+        return []
+    return sorted(key for key in value if isinstance(key, str)
+                  and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", key))[:40]
+
+
+def parse_library_page(document: dict, start_index: int) -> dict:
+    resource = document.get("resource")
+    root = resource if isinstance(resource, dict) else document
+    root_path = "resource" if isinstance(resource, dict) else "root"
+    lists = []
+    pagination_shapes = []
+
+    def collect(node, path):
+        if not isinstance(node, dict):
+            return
+        pagination = node.get("paginationModel")
+        if isinstance(pagination, dict):
+            pagination_shapes.append({"path": path + ".paginationModel", "keys": shape_keys(pagination),
+                                      "parameter_keys": shape_keys(pagination.get("parameters"))})
+        collections = node.get("collections")
+        if isinstance(collections, list):
+            for index, collection in enumerate(collections):
+                if isinstance(collection, dict) and isinstance(collection.get("collectionItemList"), list):
+                    lists.append((f"{path}.collections[{index}].collectionItemList", collection["collectionItemList"]))
+        titles = node.get("titles")
+        if isinstance(titles, list):
+            direct = []
+            for index, group in enumerate(titles):
+                if isinstance(group, dict) and isinstance(group.get("collectionItemList"), list):
+                    lists.append((f"{path}.titles[{index}].collectionItemList", group["collectionItemList"]))
+                else:
+                    direct.append(group)
+                if isinstance(group, dict) and isinstance(group.get("paginationModel"), dict):
+                    pg = group["paginationModel"]
+                    pagination_shapes.append({"path": f"{path}.titles[{index}].paginationModel",
+                                              "keys": shape_keys(pg), "parameter_keys": shape_keys(pg.get("parameters"))})
+            if direct or not titles:
+                lists.append((path + ".titles", direct))
+        for key in ("collectionItemList", "dataWidgetModels", "seasons", "episodes"):
+            if isinstance(node.get(key), list):
+                lists.append((path + "." + key, node[key]))
+
+    collect(root, root_path)
+    for key in ("selectedSeason", "show"):
+        collect(root.get(key), root_path + "." + key)
+    entries, list_shapes, seen = [], [], set()
+    raw_nodes = parsed_nodes = 0
+    empty_marker = False
+    for path, nodes in lists:
+        raw_nodes += len(nodes)
+        model_keys = set()
+        for element in nodes:
+            model = element.get("model", element) if isinstance(element, dict) else None
+            if not isinstance(model, dict):
+                model = element if isinstance(element, dict) else {}
+            model_keys.update(shape_keys(model))
+            if model.get("textType") == "EMPTY_CUSTOMER_LIST":
+                empty_marker = True
+            item = library_item(element)
+            if item is not None:
+                parsed_nodes += 1
+                # Deduplicate identical normalized entries only; retain conflicting
+                # metadata for an ID rather than silently discarding an edition.
+                fingerprint = json.dumps(item, sort_keys=True)
+                if fingerprint not in seen:
+                    seen.add(fingerprint)
+                    entries.append(item)
+        list_shapes.append({"path": path, "raw_nodes": len(nodes), "model_keys": sorted(model_keys)[:60]})
+    if entries and empty_marker:
+        outcome = "conflicting_library_response"
+    elif entries:
+        outcome = "page_received"
+    elif empty_marker:
+        outcome = "empty_customer_list"
+    else:
+        outcome = "no_parseable_titles"
+    return {
+        "schema_version": 1, "scope": "single_requested_page", "start_index": start_index,
+        "marketplace": MARKETPLACE_DE, "retrieved_at": int(time.time()), "result": outcome,
+        "raw_nodes": raw_nodes, "parsed_nodes": parsed_nodes,
+        "identical_duplicates": parsed_nodes - len(entries),
+        "unique_title_ids": len({item["id"] for item in entries}), "items": entries,
+        "shape": {"top_level_keys": shape_keys(document), "resource_keys": shape_keys(root),
+                  "lists": list_shapes, "pagination_models": pagination_shapes},
+    }
+
+
+def read_library_page(transport, session: DeviceSession, start_index: int = 0) -> dict:
+    headers = {**BASE_HEADERS, "X-Requested-With": APP_NAME, "Accept": "application/json",
+               "Authorization": "Bearer " + session.access_token}
+    response = transport.request("library", "GET", library_request_url(session, start_index), headers)
+    document = json_response(response, "library")
+    return parse_library_page(document, start_index)
+
+
 def default_session_path() -> Path:
     if sys.platform == "darwin":
         return Path.home() / "Library/Application Support/PrimeTVPOC/device-session.json"
     return Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "prime-tvos-poc/device-session.json"
 
 
-def save_session(path: Path, session: DeviceSession) -> None:
+def save_private_json(path: Path, document: dict) -> None:
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(prefix=".device-session-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             os.fchmod(file.fileno(), 0o600)
-            json.dump(asdict(session), file, indent=2)
+            json.dump(document, file, indent=2, ensure_ascii=False)
             file.write("\n")
             file.flush()
             os.fsync(file.fileno())
@@ -498,6 +653,10 @@ def save_session(path: Path, session: DeviceSession) -> None:
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def save_session(path: Path, session: DeviceSession) -> None:
+    save_private_json(path, asdict(session))
 
 
 def load_session(path: Path) -> DeviceSession:
@@ -524,12 +683,16 @@ def load_session(path: Path) -> DeviceSession:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Lokaler Prime-Video-Gerätelogin nach ScriptGod (SHIELD-Profil).")
-    parser.add_argument("command", choices=("login", "check", "refresh"))
+    parser.add_argument("command", choices=("login", "check", "refresh", "library"))
     parser.add_argument("--session", type=Path, default=default_session_path(), help="Lokale Sitzungsdatei (Standard: außerhalb des Repositorys).")
     parser.add_argument("--replace", action="store_true", help="Bei login ausdrücklich eine neue Gerätesitzung anlegen.")
+    parser.add_argument("--start-index", type=int, default=0, help="Bibliotheksseite ab diesem Index; 0 lädt die erste Seite.")
+    parser.add_argument("--output", type=Path, help="Zieldatei für die gelesene Bibliotheksseite.")
     args = parser.parse_args(argv)
     if args.replace and args.command != "login":
         parser.error("--replace ist nur mit login möglich")
+    if args.start_index < 0 or (args.command != "library" and (args.start_index or args.output)):
+        parser.error("--start-index muss nichtnegativ sein; --start-index und --output sind nur mit library möglich")
     try:
         transport = Transport()
         registered = False
@@ -561,6 +724,23 @@ def main(argv=None) -> int:
             report("refresh", result="tokens_saved")
         read_marketplace(transport, session)
         save_session(args.session, session)
+        if args.command == "library":
+            output = args.output or args.session.parent / f"library-page-{args.start_index}.json"
+            if output.resolve() == args.session.resolve():
+                raise FlowError("library", "output_conflicts_with_session")
+            page = read_library_page(transport, session, args.start_index)
+            save_private_json(output, page)
+            report("library", result=page["result"], start_index=args.start_index,
+                   titles=page["unique_title_ids"], entries=len(page["items"]), raw_nodes=page["raw_nodes"], scope="page")
+            for number, item in enumerate(page["items"][:10], 1):
+                report("library_title", number=number, title=json.dumps(item["title"][:200], ensure_ascii=False),
+                       content_type=json.dumps(item.get("contentType", "unknown"), ensure_ascii=False))
+            report("library", result="saved", path=json.dumps(str(output), ensure_ascii=False))
+            if page["result"] not in {"page_received", "empty_customer_list"}:
+                report("library", response_keys=",".join(page["shape"]["resource_keys"]))
+                raise FlowError("library", page["result"])
+            report("experiment", result="library_page_read")
+            return 0
         report("experiment", result="registration_and_startup_complete" if registered else "session_check_complete")
         return 0
     except FlowError as error:
