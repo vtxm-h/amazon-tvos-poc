@@ -43,6 +43,7 @@ API_HOSTS = {"api.amazon.com", "api.amazon.de", "atv-ps.amazon.com", "atv-ps-eu.
 MARKETPLACE_DE = "A1PA6795UKMFR9"
 STARTUP_URL = "https://atv-ps.amazon.com/cdp/usage/v3/GetAppStartupConfig"
 LIBRARY_BASE = "https://atv-ps-eu.amazon.de/cdp/mobile/getDataByTransform/v1/dv-android/library/"
+LIBRARY_PAGE_SIZE = 20
 SUPPORTED_LOCALES = "da_DK,de_DE,en_US,en_GB,es_ES,fr_FR,it_IT,ja_JP,ko_KR,nl_NL,pl_PL,pt_BR,pt_PT,ru_RU,sv_SE,tr_TR,zh_CN,zh_TW"
 BASE_HEADERS = {"User-Agent": USER_AGENT, "Accept-Charset": "utf-8"}
 LOGIN_HEADERS = {
@@ -479,7 +480,8 @@ def read_marketplace(transport, session: DeviceSession) -> None:
            market="DE" if marketplace == MARKETPLACE_DE else "OTHER")
 
 
-def library_request_url(session: DeviceSession, start_index: int = 0) -> str:
+def library_request_url(session: DeviceSession, start_index: int = 0,
+                        continuation: dict | None = None, page_type: str = "library") -> str:
     if session.marketplace != MARKETPLACE_DE:
         raise FlowError("library", "unsupported_marketplace")
     if start_index < 0:
@@ -492,11 +494,100 @@ def library_request_url(session: DeviceSession, start_index: int = 0) -> str:
         "supportsPKMZ": "false", "isLiveEventsV2OverrideEnabled": "true",
         "swiftPriorityLevel": "critical", "supportsCategories": "true",
     }
-    transform = "libraryInitial/v2.js"
+    base, transform = LIBRARY_BASE, "libraryInitial/v2.js"
+    if continuation is not None:
+        # Replay the server's context without changing this registered device.
+        for key, value in continuation.items():
+            if key in params and str(value) != params[key]:
+                raise FlowError("library", "pagination_context_conflict")
+        params.update(continuation)
+        page_type = continuation.get("pageType", page_type)
+        if page_type == "browse":
+            base, transform = LIBRARY_BASE.rsplit("library/", 1)[0], "browse/v2/browseInitial.js"
+        elif page_type != "library":
+            raise FlowError("library", "unsupported_pagination_page_type")
     if start_index > 0:
-        transform = "libraryNext/v2.js"
-        params["startIndex"] = str(start_index)
-    return LIBRARY_BASE + transform + "?" + urllib.parse.urlencode(params)
+        transform = transform.replace("Initial", "Next")
+        params.setdefault("startIndex", str(start_index))
+    return base + transform + "?" + urllib.parse.urlencode(params)
+
+
+def find_library_parameters(node, path=""):
+    """Find the pagination action's parameters, including nested pageContext."""
+    if isinstance(node, dict):
+        if "parameters" in node:
+            return node["parameters"], path + ".parameters"
+        for key, value in node.items():
+            found, location = find_library_parameters(value, path + "." + key)
+            if found:
+                return found, location
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found, location = find_library_parameters(value, f"{path}[{index}]")
+            if found:
+                return found, location
+    return None, None
+
+
+def library_continuation(document: dict, start_index: int, page_type: str = "library"):
+    """Return private request parameters separately from serializable diagnostics.
+
+    Kodi getPage takes the title group's paginationModel, recursively reads its
+    parameters, supplies model.startIndex/model.id only when the index is absent,
+    and sets pageSize. No offset is inferred from locally parsed title counts.
+    """
+    resource = document.get("resource")
+    root = resource if isinstance(resource, dict) else document
+    root_path = "resource" if isinstance(resource, dict) else "root"
+    titles = root.get("titles")
+    candidates = []
+    if isinstance(titles, list) and titles and isinstance(titles[0], dict):
+        candidates.append((root_path + ".titles[0]", titles[0]))
+    candidates.append((root_path, root))
+    if root is not document:
+        candidates.append(("root", document))
+    # A single collection is unambiguous. Do not select one cursor from several
+    # separately paginated collections and label the others as fully traversed.
+    collections = root.get("collections")
+    collection_models = [(f"{root_path}.collections[{index}]", item)
+                         for index, item in enumerate(collections or [])
+                         if isinstance(item, dict) and "paginationModel" in item] if isinstance(collections, list) else []
+    present = [(path, node["paginationModel"]) for path, node in candidates if "paginationModel" in node]
+    if not present and len(collection_models) > 1:
+        return None, {"state": "invalid", "reason": "multiple_pagination_models"}
+    if not present:
+        present = [(path, node["paginationModel"]) for path, node in collection_models]
+    if not present:
+        return None, {"state": "absent"}
+    path, model = present[0]
+    info = {"state": "invalid", "source": path + ".paginationModel"}
+    if model is None or model == {}:
+        info["state"] = "end"
+        return None, info
+    if not isinstance(model, dict):
+        return None, {**info, "reason": "invalid_pagination_model"}
+    raw, parameter_path = find_library_parameters(model)
+    if parameter_path is not None and not isinstance(raw, dict):
+        return None, {**info, "reason": "invalid_pagination_parameters"}
+    raw = raw or {}
+    info["parameter_keys"] = shape_keys(raw)
+    if any(not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", key)
+           or not isinstance(value, (str, int, float, bool)) for key, value in raw.items()):
+        return None, {**info, "reason": "invalid_pagination_parameters"}
+    params = {key: str(value).lower() if isinstance(value, bool) else str(value) for key, value in raw.items()}
+    if "startIndex" not in params:
+        if "startIndex" not in model or not isinstance(model.get("id"), str) or not model["id"]:
+            return None, {**info, "reason": "missing_pagination_position"}
+        params["startIndex"], params["swiftId"] = str(model["startIndex"]), model["id"]
+    if not re.fullmatch(r"[0-9]{1,12}", params["startIndex"]) or int(params["startIndex"]) <= start_index:
+        return None, {**info, "reason": "nonadvancing_pagination_position"}
+    next_page_type = params.get("pageType", page_type)
+    if next_page_type not in {"library", "browse"}:
+        return None, {**info, "reason": "unsupported_pagination_page_type"}
+    params["pageSize"] = str(LIBRARY_PAGE_SIZE)
+    info.update(state="next", parameter_keys=shape_keys(params), next_start_index=int(params["startIndex"]),
+                next_page_type=next_page_type)
+    return params, info
 
 
 def library_text(value) -> str | None:
@@ -543,6 +634,55 @@ def shape_keys(value) -> list[str]:
                   and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", key))[:40]
 
 
+def report_library_error(response: Response, session: DeviceSession, continuation: dict | None) -> None:
+    """Keep useful server error fields, without echoing credentials or request URLs."""
+    try:
+        envelope = json.loads(response.body)
+    except (ValueError, UnicodeError):
+        report("library", error_body_format="non_json")
+        return
+    if not isinstance(envelope, dict):
+        return
+    nodes = [envelope]
+    for node in list(nodes):
+        for key in ("response", "resource"):
+            if isinstance(node.get(key), dict):
+                nodes.append(node[key])
+    for node in list(nodes):
+        for key in ("error", "metadata"):
+            if isinstance(node.get(key), dict):
+                nodes.append(node[key])
+    sensitive = [session.access_token, session.refresh_token, session.device_id]
+    sensitive += [str(value) for key, value in (continuation or {}).items()
+                  if key not in {"startIndex", "pageSize", "pageType"} and len(str(value)) >= 4]
+    sensitive = {variant for value in sensitive for variant in
+                 (value, urllib.parse.quote(value, safe=""), urllib.parse.quote_plus(value, safe=""))}
+
+    def cleaned(value):
+        text = value
+        for secret in sorted(sensitive, key=len, reverse=True):
+            if secret:
+                text = text.replace(secret, "[redacted]")
+        text = re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Za-z0-9_+/=-]{40,}", "[redacted]", text)
+        return " ".join(text.split())[:400]
+
+    codes = []
+    messages = []
+    for node in nodes:
+        for key in ("code", "type", "errorCode", "errorId", "__type", "error"):
+            value = node.get(key)
+            if isinstance(value, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:#-]{0,119}", value):
+                codes.append(cleaned(value))
+        for key in ("message", "Message", "error_description", "errorMessage"):
+            if isinstance(node.get(key), str):
+                messages.append(cleaned(node[key]))
+    report("library", error_keys=",".join(sorted({key for node in nodes for key in shape_keys(node)})))
+    if codes:
+        report("library", amazon_error_detail=json.dumps(list(dict.fromkeys(codes))[:3]))
+    if messages:
+        report("library", amazon_message=json.dumps(" | ".join(dict.fromkeys(messages))[:500], ensure_ascii=False))
+
+
 def parse_library_page(document: dict, start_index: int) -> dict:
     resource = document.get("resource")
     root = resource if isinstance(resource, dict) else document
@@ -550,18 +690,24 @@ def parse_library_page(document: dict, start_index: int) -> dict:
     lists = []
     pagination_shapes = []
 
+    def collect_pagination(node, path):
+        if not isinstance(node, dict) or "paginationModel" not in node:
+            return
+        pagination = node["paginationModel"]
+        parameters, _ = find_library_parameters(pagination)
+        pagination_shapes.append({"path": path + ".paginationModel", "keys": shape_keys(pagination),
+                                  "parameter_keys": shape_keys(parameters)})
+
     def collect(node, path):
         if not isinstance(node, dict):
             return
-        pagination = node.get("paginationModel")
-        if isinstance(pagination, dict):
-            pagination_shapes.append({"path": path + ".paginationModel", "keys": shape_keys(pagination),
-                                      "parameter_keys": shape_keys(pagination.get("parameters"))})
+        collect_pagination(node, path)
         collections = node.get("collections")
         if isinstance(collections, list):
             for index, collection in enumerate(collections):
                 if isinstance(collection, dict) and isinstance(collection.get("collectionItemList"), list):
                     lists.append((f"{path}.collections[{index}].collectionItemList", collection["collectionItemList"]))
+                collect_pagination(collection, f"{path}.collections[{index}]")
         titles = node.get("titles")
         if isinstance(titles, list):
             direct = []
@@ -570,10 +716,7 @@ def parse_library_page(document: dict, start_index: int) -> dict:
                     lists.append((f"{path}.titles[{index}].collectionItemList", group["collectionItemList"]))
                 else:
                     direct.append(group)
-                if isinstance(group, dict) and isinstance(group.get("paginationModel"), dict):
-                    pg = group["paginationModel"]
-                    pagination_shapes.append({"path": f"{path}.titles[{index}].paginationModel",
-                                              "keys": shape_keys(pg), "parameter_keys": shape_keys(pg.get("parameters"))})
+                collect_pagination(group, f"{path}.titles[{index}]")
             if direct or not titles:
                 lists.append((path + ".titles", direct))
         for key in ("collectionItemList", "dataWidgetModels", "seasons", "episodes"):
@@ -581,6 +724,8 @@ def parse_library_page(document: dict, start_index: int) -> dict:
                 lists.append((path + "." + key, node[key]))
 
     collect(root, root_path)
+    if root is not document:
+        collect_pagination(document, "root")
     for key in ("selectedSeason", "show"):
         collect(root.get(key), root_path + "." + key)
     entries, list_shapes, seen = [], [], set()
@@ -610,9 +755,8 @@ def parse_library_page(document: dict, start_index: int) -> dict:
         list_shapes.append({"path": path, "raw_nodes": len(nodes), "parsed_nodes": list_parsed,
                             "title_bearing": list_parsed > 0, "model_keys": sorted(model_keys)[:60]})
 
-    # Responses can mirror the same titles in more than one layout. Advance by
-    # raw slots from one primary source family, never by normalized title count
-    # or by all widgets in the response.
+    # Count parse gaps in one primary source family. Mirrored lists and unrelated
+    # widgets must not inflate counts. These counts do not determine pagination.
     def source_family(path):
         for rank, name in enumerate(("titles", "collectionItemList", "collections", "dataWidgetModels")):
             prefix = root_path + "." + name
@@ -651,17 +795,32 @@ def parse_library_page(document: dict, start_index: int) -> dict:
     }
 
 
-def read_library_page(transport, session: DeviceSession, start_index: int = 0) -> dict:
+def fetch_library_page(transport, session: DeviceSession, start_index: int = 0,
+                       continuation: dict | None = None, page_type: str = "library"):
     headers = {**BASE_HEADERS, "X-Requested-With": APP_NAME, "Accept": "application/json",
                "Authorization": "Bearer " + session.access_token}
-    response = transport.request("library", "GET", library_request_url(session, start_index), headers)
+    response = transport.request("library", "GET", library_request_url(session, start_index, continuation, page_type), headers)
+    if not 200 <= response.status < 300:
+        report_library_error(response, session, continuation)
     document = json_response(response, "library")
-    return parse_library_page(document, start_index)
+    for node in (document, document.get("resource")):
+        if isinstance(node, dict) and isinstance(node.get("metadata"), dict) and "errorId" in node["metadata"]:
+            report_library_error(response, session, continuation)
+            raise FlowError("library", "service_error")
+    page = parse_library_page(document, start_index)
+    next_params, info = library_continuation(document, start_index, page_type)
+    page["continuation"] = info
+    # Values remain separate: only page is ever written to the metadata export.
+    return page, next_params
+
+
+def read_library_page(transport, session: DeviceSession, start_index: int = 0) -> dict:
+    return fetch_library_page(transport, session, start_index)[0]
 
 
 def read_all_library_pages(transport, session: DeviceSession, session_path: Path,
                            max_pages: int = 100) -> dict:
-    """Enumerate the reference offset API, preserving partial results on failure.
+    """Follow server pagination parameters, preserving partial results on failure.
 
     The stopping response is recorded. Reaching it does not independently prove
     that Amazon returned a complete, stable snapshot of account entitlements.
@@ -676,13 +835,16 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
     total_parsed = 0
     unparsed_source_nodes = 0
     previous_source_paths = set()
+    continuation = None
+    page_type = "library"
+    seen_continuations = set()
     try:
         for number in range(1, max_pages + 1):
             if session.expires_at <= time.time() + 60:
                 refresh_session(transport, session)
                 save_session(session_path, session)
                 report("refresh", result="tokens_saved")
-            page = read_library_page(transport, session, start_index)
+            page, next_params = fetch_library_page(transport, session, start_index, continuation, page_type)
             summary = {key: value for key, value in page.items() if key != "items"}
             summary["page_number"] = number
             pages.append(summary)
@@ -694,10 +856,15 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
                     seen_items.add(fingerprint)
                     entries.append(item)
             report("library_page", page=number, start_index=start_index, result=page["result"],
-                   entries=len(page["items"]), advance_nodes=page["advance_nodes"])
+                   entries=len(page["items"]), source_nodes=page["advance_nodes"])
+            info = page["continuation"]
+            report("library_pagination", **info)
 
             if page["result"] == "empty_customer_list":
-                stop_reason, result = "empty_customer_list", "enumeration_finished"
+                if info["state"] in {"next", "invalid"}:
+                    stop_reason = "conflicting_empty_pagination"
+                else:
+                    stop_reason, result = "empty_customer_list", "enumeration_finished"
                 break
             # A source observed carrying titles may later be an empty array,
             # including dataWidgetModels, which otherwise is metadata-ambiguous.
@@ -707,24 +874,36 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
                                          if not item["path"].endswith(".dataWidgetModels"))
             known_source_empty = (bool(matching_sources) and not other_content_nonempty
                                   and all(item["raw_nodes"] == 0 for item in matching_sources))
-            if (not page["items"] and page["result"] == "no_parseable_titles"
-                    and (page["recognized_empty_content_array"] or known_source_empty)):
+            empty_content = (not page["items"] and page["result"] == "no_parseable_titles"
+                             and (page["recognized_empty_content_array"] or known_source_empty))
+            if empty_content and info["state"] in {"absent", "end"}:
                 stop_reason, result = "empty_content_array", "enumeration_finished"
                 break
-            if page["result"] != "page_received":
+            if page["result"] != "page_received" and not empty_content:
                 stop_reason = page["result"]
                 break
             page_fingerprint = tuple(sorted({item["id"] for item in page["items"]}))
-            if page_fingerprint in seen_pages:
+            if page_fingerprint and page_fingerprint in seen_pages:
                 stop_reason = "repeated_page"
                 break
-            seen_pages.add(page_fingerprint)
-            advance = page["advance_nodes"]
-            if advance <= 0:
-                stop_reason = "zero_advance"
+            if page_fingerprint:
+                seen_pages.add(page_fingerprint)
+            if info["state"] == "end" or (info["state"] == "absent" and continuation is not None):
+                stop_reason, result = "no_next_pagination_model", "enumeration_finished"
                 break
+            if next_params is None:
+                stop_reason = info.get("reason", "missing_initial_continuation")
+                report("library", response_shape=json.dumps(page["shape"], separators=(",", ":")))
+                break
+            fingerprint = tuple(sorted(next_params.items()))
+            if fingerprint in seen_continuations:
+                stop_reason = "repeated_continuation"
+                break
+            seen_continuations.add(fingerprint)
             previous_source_paths = set(page["offset_source_paths"])
-            start_index += advance
+            continuation = next_params
+            start_index = int(next_params["startIndex"])
+            page_type = info["next_page_type"]
     except FlowError as error:
         stop_reason = error.reason
         pages.append({"page_number": len(pages) + 1, "start_index": start_index,
@@ -743,10 +922,10 @@ def read_all_library_pages(transport, session: DeviceSession, session_path: Path
     for item in entries:
         type_ids.setdefault(item.get("contentType", "unknown"), set()).add(item["id"])
     return {
-        "schema_version": 1, "scope": "offset_enumeration", "marketplace": session.marketplace,
+        "schema_version": 1, "scope": "server_pagination_enumeration", "marketplace": session.marketplace,
         "started_at": started_at, "retrieved_at": int(time.time()),
         "result": result, "stop_reason": stop_reason,
-        "pagination_method": "offset_by_raw_title_array_entries",
+        "pagination_method": "server_pagination_model",
         "snapshot_completeness": "not_independently_verified",
         "max_pages": max_pages, "next_start_index": start_index, "page_count": len(pages),
         "unique_title_ids": len({item["id"] for item in entries}), "entry_count": len(entries),

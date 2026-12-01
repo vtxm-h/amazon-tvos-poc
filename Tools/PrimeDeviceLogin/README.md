@@ -2,7 +2,7 @@
 
 This tool implements ScriptGod's existing SHIELD-reference login and device registration using Python 3.9+ and the standard library. It is an executable local experiment, not a replacement for the tvOS app.
 
-**Live results, 2026-12-01:** The user completed login and MFA on the Mac with code commit `48fb6e3dec815994f2b56b1a3906a7eafd29ae4f`. Amazon returned HTTP 200 from device registration; the tool parsed and saved the bearer tokens and then received the DE marketplace from `GetAppStartupConfig`. In a subsequent process, the user successfully renewed the saved session (`refresh http=200`) without entering credentials again. With code commit `d5d9b31925391246420f6b4588d010dbd7dc902f`, the first real library request returned HTTP 200 and 20 entries, including the two previously tested films and season entries. Sanitized terminal excerpts are recorded below. Reading subsequent library pages is the newly implemented next operation; no successful full traversal or new native FairPlay result is claimed here.
+**Live results, 2026-12-01:** The user completed login and MFA on the Mac with code commit `48fb6e3dec815994f2b56b1a3906a7eafd29ae4f`. Amazon returned HTTP 200 from device registration; the tool parsed and saved the bearer tokens and then received the DE marketplace from `GetAppStartupConfig`. In a subsequent process, the user successfully renewed the saved session (`refresh http=200`) without entering credentials again. With code commit `d5d9b31925391246420f6b4588d010dbd7dc902f`, the first real library request returned HTTP 200 and 20 entries, including the two previously tested films and season entries. The first `library-all` run, at code commit `039d4a6`, read those 20 entries but received HTTP 400 on the offset-only request for the next page. It preserved a partial export containing 9 `MOVIE` and 11 `SEASON` entries. The corrected continuation logic now follows the server parameters used by the original Kodi implementation; that correction has not yet been verified in a user live run. No successful full traversal or new native FairPlay result is claimed here.
 
 ## Run on the Mac
 
@@ -58,13 +58,13 @@ This command reuses the saved device session, refreshes it first if near expiry,
 
 The export preserves the original title, all recognized title identifiers with their source fields, content type when supplied, and series/season/episode relationship fields. It contains no access token, refresh token, device serial, signed playback URL or raw HTTP body. Response-shape diagnostics retain field names and list counts for interpreting a new response format. Identical normalized entries are deduplicated; differing metadata for the same ID is retained.
 
-The source-backed explicit next-page request is also available:
+The legacy offset-only diagnostic remains available:
 
 ```bash
 python3 Tools/PrimeDeviceLogin/prime_device_login.py library --start-index 20
 ```
 
-This selects `libraryNext/v2.js` with the supplied index. The first observed user page contains 20 raw nodes and 20 parsed entries, so 20 is the next offset for that observed shape. In general, do not infer offsets from filtered or deduplicated title counts. This command reads **one requested page**. ScriptGod's library UI uses a local item-count heuristic, while its server-cursor parsing is implemented for different watchlist/home endpoints.
+This selects `libraryNext/v2.js` with the supplied index and no server continuation context. That request with index 20 returned HTTP 400 in the recorded live traversal. ScriptGod's library UI uses this local item-count heuristic, but the original Kodi implementation carries additional server-provided parameters. Use `library-all` for the corrected traversal; `--start-index` is retained only to reproduce or investigate the old request. It reads **one requested page** and does not infer a valid continuation from title counts.
 
 `EMPTY_CUSTOMER_LIST` is recognized as an explicit empty-list marker. A successful HTTP response with an unknown structure is reported as `no_parseable_titles`, with sanitized shape diagnostics saved, rather than as an empty account. A title returned by the library is not converted into a fabricated purchase receipt, purchase date or Prime-subscription entitlement.
 
@@ -74,17 +74,19 @@ This selects `libraryNext/v2.js` with the supplied index. The first observed use
 python3 Tools/PrimeDeviceLogin/prime_device_login.py library-all
 ```
 
-The command starts with `libraryInitial` and follows `libraryNext` using the reference's offset mechanism. The offset advances by raw item slots in the selected primary title arrays before local filtering and deduplication. Metadata-only widgets and mirrored copies of the same title lists do not add another offset. Short nonempty pages are followed by another request; they are not treated as an end marker. The registered device identity and saved session are reused. An expiring token is renewed between pages when needed.
+The command starts with `libraryInitial` and uses the returned `paginationModel` to construct each following `libraryNext` request. It follows the original Kodi implementation: recursively locate the model's `parameters` object and preserve its values; add `pageSize=20`; and only if those parameters omit `startIndex`, take `paginationModel.startIndex` and `paginationModel.id` as `startIndex` and `swiftId`. It does not derive a continuation from the number of parsed, raw or deduplicated titles. Short nonempty pages continue when they carry a valid next model. The registered device identity and saved session are reused, with renewal between pages when needed.
 
-The command prints progress per page and totals by returned content type. A traversal ending at an explicit empty-list marker or recognized empty content arrays is written to:
+Continuation parameter values stay in memory for the current traversal. Diagnostics and exports retain their names and response structure, not opaque parameter values. A missing continuation on the first nonempty page produces a partial result without sending a guessed offset request. Ambiguous or unusable models also stop as partial results.
+
+The command prints progress per page and totals by returned content type. An explicit empty-list marker or a recognized empty content response can end the traversal. After a page requested with the server's continuation parameters, an otherwise valid page without a new pagination model is also recorded as the end of that traversal. A successful result is written to:
 
 ```text
 ~/Library/Application Support/PrimeTVPOC/library.json
 ```
 
-The export records `pagination_method`, each requested offset, page metadata and the actual `stop_reason`. This is a completed traversal of that response sequence, not a server guarantee of an independently complete or immutable inventory. There is no inferred watchlist service token or unrelated home-rail cursor.
+The export records `pagination_method`, page metadata, continuation parameter names and the actual `stop_reason`. A missing model after a server-directed page is an observed traversal end, not a server guarantee of an independently complete or immutable inventory. No watchlist service token, home-rail cursor or other continuation value is invented.
 
-On HTTP/schema failure, a repeated page, unparsed source entries, no offset progress or the default limit of 100 pages, acquired entries are retained in `library.partial.json` and the command returns a nonzero result. An empty prior source cannot hide a nonempty unparsed content array elsewhere in the response. An existing `library.json` is not overwritten by that partial attempt. The page limit can be set explicitly with `--max-pages`. Both export forms contain selected title metadata and sanitized response structure, not account/session credentials. Identical normalized entries are deduplicated; differing metadata for the same ID is preserved.
+On HTTP/schema failure, a repeated page, unparsed source entries, a missing or ambiguous required continuation, or the default limit of 100 pages, acquired entries are retained in `library.partial.json` and the command returns a nonzero result. An empty prior source cannot hide a nonempty unparsed content array elsewhere in the response. An existing `library.json` is not overwritten by that partial attempt. The page limit can be set explicitly with `--max-pages`. Both export forms contain selected title metadata and sanitized response structure, not account/session credentials or opaque continuation values. Identical normalized entries are deduplicated; differing metadata for the same ID is preserved.
 
 ## Interpret the result
 
@@ -102,13 +104,15 @@ HTTP failures are reported without printing entire server response bodies, redir
 
 The library commands read returned library metadata. They do not request a playback manifest or DRM license, or prove that the Android-reference session can obtain an Apple FairPlay playback context.
 
+Library failures additionally report known JSON error fields and a bounded message with session credentials, device identity, continuation values and their URL-encoded forms removed. This preserves actionable missing-parameter feedback without dumping the response body. Service errors reported in `metadata.errorId`, including HTTP 200 responses, are treated as errors.
+
 ## Relationship to the current native app
 
 Base project commit: `4829f03c313007b36ad9dbafa02e07c9bc80a858`, branch `feature/native-amazon-service-client`.
 
 That commit implements the separate LWA profile flow and accepts an optional `AuthorizedPrimeVideoSession` provider; it does not implement this device registration. Its pushed auth probe also has no `--purchase-library` command. The experiment is not wired to that nonexistent command.
 
-Device registration, renewal of the same saved session and the first actual library page are now supported by successful user-run results. The next operation is traversing the subsequent library pages. The next native change is a direct device-session sign-in path with its own credential store. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
+Device registration, renewal of the same saved session and the first actual library page are now supported by successful user-run results. The next operation is testing the corrected server-directed continuation after the measured HTTP 400 from the offset-only implementation. The next native change is a direct device-session sign-in path with its own credential store. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
 
 ## Source and validation
 
@@ -118,6 +122,14 @@ Reference pinned to `ScriptGod1337/amazon-vod-fireos` commit `01d93d5d63a8795814
 - [Kotlin login and registration](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/app/src/main/java/com/scriptgod/fireos/avod/auth/LoginFlow.kt)
 - [Refresh and device profile](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/app/src/main/java/com/scriptgod/fireos/avod/auth/AmazonAuthService.kt)
 - [Marketplace request](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/app/src/main/java/com/scriptgod/fireos/avod/api/AmazonApiService.kt)
+
+The library continuation reference is additionally pinned to `Sandmann79/xbmc` commit `591d265c0f49ab5d14404e5e5687e37e8d1f30b1`:
+
+- [Original Kodi library and pagination construction](https://github.com/Sandmann79/xbmc/blob/591d265c0f49ab5d14404e5e5687e37e8d1f30b1/plugin.video.amazon-test/resources/lib/android_api.py)
+- [Recursive `findKey` lookup](https://github.com/Sandmann79/xbmc/blob/591d265c0f49ab5d14404e5e5687e37e8d1f30b1/plugin.video.amazon-test/resources/lib/common.py)
+- [HTTP method selection](https://github.com/Sandmann79/xbmc/blob/591d265c0f49ab5d14404e5e5687e37e8d1f30b1/plugin.video.amazon-test/resources/lib/network.py)
+
+ScriptGod's library port uses only the locally calculated offset for subsequent pages. Its [recorded library test](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/progress.md) used an account without purchases, so it did not demonstrate a successful next-page request. The original Kodi code preserves the pagination model's parameters and adds the page size. Kodi also obtains initial library filter parameters from the response. Filter tokens must come from those returned parameters. The live HTTP 400 identifies a failed request, not the exact missing field. The source difference establishes the concrete request-construction gap addressed here.
 
 The reference reuses fixed public SHIELD/Amazon-app profile values. The client ID and serial are generated locally; the inspected path contains no hardware private-key or attestation step. The successful user-run transcript establishes acceptance of this concrete registration attempt. It does not establish provider approval, universal acceptance of this profile or FairPlay compatibility.
 
@@ -129,7 +141,7 @@ Run the bounded offline checks:
 python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v
 ```
 
-Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. Traversal cases cover raw offsets despite duplicates/unparsed slots, mirrored title arrays, short nonempty pages, repeated IDs, HTTP failure and page limits, and preservation of an existing finished export during a partial attempt. They make no network calls.
+Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. Continuation cases exercise recursively nested server parameters, preservation of a supplied `startIndex`, the conditional model-index/`swiftId` fallback, `pageSize=20`, and exclusion of opaque parameter values from exports. Traversal cases distinguish a missing first-page continuation from a missing model after a server-directed page, and cover short nonempty pages, ambiguous models, repeated IDs, HTTP failure, page limits, parse gaps and preservation of an existing finished export during a partial attempt. These are local scripted checks without Amazon requests; they do not establish live success of the corrected continuation.
 
 ### First user-run observation, 2026-12-01
 
@@ -196,3 +208,18 @@ operation=experiment result=library_page_read
 ```
 
 The other displayed entries included three Game of Thrones seasons and additional films. The helper also reported saving `library-page-0.json` in the user's local application-support directory. The raw page and exported title IDs have not been collected here; the evidence is the supplied terminal transcript and the corresponding parser implementation. The observed library page contains both `MOVIE` and `SEASON` types. No next-page request or playback request appears in this run.
+
+### First user-run traversal: next-page HTTP 400, 2026-12-01
+
+Evidence source: the terminal output supplied by the user for code commit `039d4a6` and the `library-all` command. The observed sequence was:
+
+| Operation | Observed result |
+| --- | --- |
+| Existing session and startup | Session reused; DE marketplace returned |
+| `libraryInitial/v2.js` | HTTP 200; 20 titles, 20 entries, 20 raw nodes |
+| `libraryNext/v2.js` with only the calculated `startIndex=20` continuation | HTTP 400; API error code unclassified |
+| Saved traversal result | Partial, containing the first page: 9 `MOVIE` and 11 `SEASON` entries |
+
+The 20 retained entries are useful acquired data, not a complete library export. The request reached Amazon; it was not blocked locally by a missing grant. Subsequent source comparison found that ScriptGod's offset-only implementation omitted the original Kodi continuation parameters described above. The corrected code follows that source construction, but no successful next-page response from the corrected version has been observed in this record.
+
+Validation of this correction: all 23 offline helper checks passed. They include server-provided pagination, inherited browse routing, no guessed follow-up for missing initial context, preservation of partial exports, and redaction of raw and URL-encoded continuation values from error messages. These checks do not make Amazon network requests.

@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 import prime_device_login as login
 
@@ -225,7 +225,8 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
             {"model": {"catalogId": "movie-1", "title": "Fixture Movie", "contentType": "Feature"}}]}]}}
         transport = ScriptedTransport([(200, {}, body), (200, {}, body)])
         login.read_library_page(transport, session)
-        login.read_library_page(transport, session, 20)
+        login.fetch_library_page(transport, session, 20,
+                                 {"startIndex": "20", "pageSize": "20", "serviceToken": "cursor+/=&%"})
         initial, following = transport.requests
         self.assertEqual(initial[1], "GET")
         self.assertEqual(urlsplit(initial[2]).hostname, "atv-ps-eu.amazon.de")
@@ -242,7 +243,10 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
         self.assertEqual(initial[3]["Authorization"], "Bearer library-access-secret")
         self.assertNotIn("x-gasc-enabled", initial[3])
         self.assertTrue(urlsplit(following[2]).path.endswith("library/libraryNext/v2.js"))
-        self.assertEqual(parse_qs(urlsplit(following[2]).query)["startIndex"], ["20"])
+        following_query = parse_qs(urlsplit(following[2]).query)
+        self.assertEqual(following_query["startIndex"], ["20"])
+        self.assertEqual(following_query["pageSize"], ["20"])
+        self.assertEqual(following_query["serviceToken"], ["cursor+/=&%"])
 
     def test_library_parser_keeps_title_groups_and_identifier_sources(self):
         episode = {"model": {"compactGti": "gti-episode", "asin": "B000TEST01", "title": "Original episode name",
@@ -309,13 +313,19 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
                 self.assertNotIn(secret, saved.read_text())
                 self.assertNotIn(secret, output.getvalue())
 
-    def test_library_all_uses_raw_offsets_continues_short_pages_and_reports_parse_gap(self):
+    def test_library_all_replays_server_context_after_short_pages_and_reports_parse_gap(self):
         a = {"catalogId": "a", "title": "Movie A", "contentType": "MOVIE"}
         b = {"catalogId": "b", "title": "Season B", "contentType": "SEASON"}
         c = {"catalogId": "c", "title": "Movie C", "contentType": "MOVIE"}
+        cursor = "opaque-cursor+/=&%"
+        swift_id = "opaque-swift-context"
         first = {"resource": {"collectionItemList": [a, a, b, {"title": "Unparsed title slot"}],
-                              "dataWidgetModels": [{"widgetType": "heading"}]}}
-        second = {"resource": {"collectionItemList": [c]}}
+                              "dataWidgetModels": [{"widgetType": "heading"}],
+                              "paginationModel": {"pageContext": {"parameters": {
+                                  "startIndex": 20, "serviceToken": cursor, "pageSize": 99,
+                                  "pageType": "browse"}}}}}
+        second = {"resource": {"collectionItemList": [c], "paginationModel": {
+            "startIndex": 40, "id": swift_id, "pageContext": {"parameters": {"filterLibrary": "ALL"}}}}}
         empty = {"resource": {"collectionItemList": []}}
         transport = ScriptedTransport([(200, {}, first), (200, {}, second), (200, {}, empty)])
         session = login.DeviceSession("access", "refresh", "f" * 32, 3600, int(time.time()) + 3600,
@@ -329,8 +339,17 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
         self.assertEqual(result["counts_by_content_type"], {"MOVIE": 2, "SEASON": 1})
         query = [parse_qs(urlsplit(request[2]).query) for request in transport.requests]
         self.assertNotIn("startIndex", query[0])
-        self.assertEqual(query[1]["startIndex"], ["4"])
-        self.assertEqual(query[2]["startIndex"], ["5"])
+        self.assertEqual(query[1]["startIndex"], ["20"])
+        self.assertEqual(query[1]["serviceToken"], [cursor])
+        self.assertEqual(query[1]["pageSize"], ["20"])
+        self.assertEqual(query[2]["startIndex"], ["40"])
+        self.assertEqual(query[2]["swiftId"], [swift_id])
+        self.assertEqual(query[2]["filterLibrary"], ["ALL"])
+        self.assertNotIn("serviceToken", query[2])
+        self.assertTrue(urlsplit(transport.requests[1][2]).path.endswith("browse/v2/browseNext.js"))
+        self.assertTrue(urlsplit(transport.requests[2][2]).path.endswith("browse/v2/browseNext.js"))
+        self.assertNotIn(cursor, json.dumps(result))
+        self.assertNotIn(swift_id, json.dumps(result))
         self.assertIn("stop_reason", result)
         # With every source row parsed, the same short-page traversal finishes.
         first["resource"]["collectionItemList"] = [a, a, b]
@@ -342,7 +361,8 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
         self.assertEqual(finished["unique_title_ids"], 3)
 
     def test_empty_previous_source_cannot_hide_a_nonempty_unparsed_content_array(self):
-        first = {"resource": {"titles": [{"collectionItemList": [{"catalogId": "a", "title": "A"}]}]}}
+        first = {"resource": {"titles": [{"collectionItemList": [{"catalogId": "a", "title": "A"}],
+                                          "paginationModel": {"parameters": {"startIndex": 20}}}]}}
         for marker in ([], [{"textType": "EMPTY_CUSTOMER_LIST"}]):
             last = {"resource": {"titles": [{"collectionItemList": []}],
                                  "collectionItemList": [{"title": "Unparsed title"}], "dataWidgetModels": marker}}
@@ -354,7 +374,7 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
             self.assertEqual(result["result"], "partial")
             self.assertEqual(result["items"][0]["id"], "a")
 
-    def test_library_all_does_not_double_advance_mirrored_title_arrays(self):
+    def test_library_parser_counts_primary_rows_without_duplicate_mirrors(self):
         rows = [{"catalogId": "a", "title": "A"}, {"catalogId": "b", "title": "B"}]
         body = {"resource": {"collections": [{"collectionItemList": rows}],
                               "titles": [{"collectionItemList": rows}],
@@ -371,10 +391,12 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
         self.assertEqual(grouped["unparsed_source_nodes"], 1)
 
     def test_library_all_repeated_page_http_failure_and_page_limit_remain_partial(self):
-        body = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "Movie A"}]}}
+        body = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "Movie A"}],
+                              "paginationModel": {"parameters": {"startIndex": 20, "serviceToken": "cursor-first"}}}}
         cases = [([(200, {}, body), (200, {}, body)], 100),
                  ([(200, {}, body), (200, {}, {"resource": {"collectionItemList": [
-                     {"catalogId": "a", "title": "Updated title, same ID"}]}})], 100),
+                     {"catalogId": "a", "title": "Updated title, same ID"}],
+                     "paginationModel": {"parameters": {"startIndex": 40, "serviceToken": "cursor-rotated"}}}})], 100),
                  ([(200, {}, body), (503, {}, {"error": "server_error"})], 100),
                  ([(200, {}, body)], 1)]
         session = login.DeviceSession("access", "refresh", "f" * 32, 3600, int(time.time()) + 3600,
@@ -389,7 +411,8 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
                 self.assertLessEqual(len(transport.requests), 2)
 
     def test_partial_library_all_run_preserves_prior_finished_export(self):
-        body = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "Movie A"}]}}
+        body = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "Movie A"}],
+                              "paginationModel": {"parameters": {"startIndex": 20, "serviceToken": "cursor-secret"}}}}
         with tempfile.TemporaryDirectory() as folder:
             session_path = Path(folder) / "device-session.json"
             login.save_session(session_path, login.DeviceSession("access-secret", "refresh-secret", "a" * 32,
@@ -408,6 +431,116 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
             self.assertEqual(saved["items"][0]["id"], "a")
             self.assertNotIn("access-secret", partial.read_text())
             self.assertNotIn("refresh-secret", partial.read_text())
+            self.assertNotIn("cursor-secret", partial.read_text())
+
+    def test_library_continuation_prioritizes_title_group_and_replays_nested_parameters(self):
+        cursor = "cursor-secret+/=&%"
+        model = {"startIndex": 900, "id": "unused-fallback-id", "unused": {"parameters": {}},
+                 "pageContext": {"actions": [
+            {"parameters": {"startIndex": 20, "serviceToken": cursor, "pageSize": 200,
+                            "includeWatched": False}}]}}
+        document = {"paginationModel": {"parameters": {"startIndex": 800}}, "resource": {
+            "paginationModel": {"parameters": {"startIndex": 700}},
+            "titles": [{"paginationModel": model}]}}
+        params, info = login.library_continuation(document, 0)
+        self.assertEqual(params["startIndex"], "20")
+        self.assertEqual(params["serviceToken"], cursor)
+        self.assertEqual(params["pageSize"], "20")
+        self.assertEqual(params["includeWatched"], "false")
+        self.assertNotIn("swiftId", params)
+        self.assertEqual(info["source"], "resource.titles[0].paginationModel")
+        self.assertNotIn(cursor, json.dumps(info))
+        self.assertNotIn("unused-fallback-id", json.dumps(info))
+        # A parameters object on the model itself is authoritative, including
+        # when nested pageContext contains another nonempty parameters object.
+        model["parameters"] = {"startIndex": 30, "serviceToken": "direct-context"}
+        direct, _ = login.library_continuation(document, 0)
+        self.assertEqual(direct["startIndex"], "30")
+        self.assertEqual(direct["serviceToken"], "direct-context")
+        fallback = {"resource": {"paginationModel": {
+            "startIndex": 40, "id": "fallback-swift-secret",
+            "pageContext": {"parameters": {"serviceToken": cursor, "pageType": "browse"}}}}}
+        params, info = login.library_continuation(fallback, 20)
+        self.assertEqual(params["startIndex"], "40")
+        self.assertEqual(params["swiftId"], "fallback-swift-secret")
+        self.assertEqual(params["serviceToken"], cursor)
+        session = login.DeviceSession("access", "refresh", "d" * 32, 3600, int(time.time()) + 3600,
+                                      marketplace=login.MARKETPLACE_DE)
+        url = login.library_request_url(session, 40, params)
+        self.assertTrue(urlsplit(url).path.endswith("browse/v2/browseNext.js"))
+        self.assertEqual(parse_qs(urlsplit(url).query)["serviceToken"], [cursor])
+        with self.assertRaises(login.FlowError) as raised:
+            login.library_request_url(session, 40, {**params, "deviceID": "other-device"})
+        self.assertEqual(raised.exception.reason, "pagination_context_conflict")
+
+    def test_library_all_never_guesses_offsets_for_absent_or_invalid_initial_pagination(self):
+        row = {"catalogId": "a", "title": "Movie A"}
+        cases = [("absent", {}), ("wrong_model_type", {"paginationModel": []}),
+                 ("wrong_parameters_type", {"paginationModel": {"parameters": []}}),
+                 ("missing_fallback", {"paginationModel": {"parameters": {"serviceToken": "cursor"}}}),
+                 ("zero_position", {"paginationModel": {"parameters": {"startIndex": 0}}})]
+        session = login.DeviceSession("access", "refresh", "e" * 32, 3600, int(time.time()) + 3600,
+                                      marketplace=login.MARKETPLACE_DE)
+        for name, metadata in cases:
+            with self.subTest(case=name):
+                document = {"resource": {"collectionItemList": [row], **metadata}}
+                transport = ScriptedTransport([(200, {}, document)])
+                with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+                    result = login.read_all_library_pages(transport, session, Path(folder) / "device-session.json")
+                self.assertEqual(result["result"], "partial")
+                self.assertEqual(result["items"], [login.library_item(row)])
+                self.assertEqual(len(transport.requests), 1)
+
+    def test_library_all_finished_export_and_console_omit_private_continuation(self):
+        cursor = "cursor-secret+/=&%"
+        swift_id = "swift-context-secret"
+        first = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "A"}],
+                              "paginationModel": {"parameters": {
+                                  "startIndex": 20, "serviceToken": cursor, "swiftId": swift_id}}}}
+        last = {"resource": {"collectionItemList": [{"catalogId": "b", "title": "B"}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "device-session.json"
+            session = login.DeviceSession("access-secret", "refresh-secret", "b" * 32,
+                                          3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+            login.save_session(session_path, session)
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, first), (200, {}, last)])
+            output = io.StringIO()
+            with patch.object(login, "Transport", return_value=transport), contextlib.redirect_stdout(output):
+                self.assertEqual(login.main(["library-all", "--session", str(session_path)]), 0)
+            exported = (Path(folder) / "library.json").read_text()
+            saved = json.loads(exported)
+            self.assertEqual(saved["result"], "enumeration_finished")
+            self.assertEqual(saved["stop_reason"], "no_next_pagination_model")
+            self.assertEqual(saved["unique_title_ids"], 2)
+            self.assertEqual(len(transport.requests), 3)
+            self.assertEqual(parse_qs(urlsplit(transport.requests[-1][2]).query)["serviceToken"], [cursor])
+            for secret in (cursor, swift_id, session.access_token, session.refresh_token, session.device_id):
+                self.assertNotIn(secret, exported)
+                self.assertNotIn(secret, output.getvalue())
+
+    def test_library_error_reports_missing_parameter_without_echoing_credentials_or_cursor(self):
+        cursor = "cursor-secret+/=&%"
+        session = login.DeviceSession("access-secret", "refresh-secret", "c" * 32,
+                                      3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE)
+        params = {"startIndex": "20", "pageSize": "20", "serviceToken": cursor,
+                  "swiftId": "swift-secret"}
+        for echoed_cursor in (cursor, quote(cursor, safe="")):
+            with self.subTest(encoded=echoed_cursor != cursor):
+                body = {"response": {"error": {"code": "MissingRequiredParameter", "message":
+                    "Missing swiftId; request serviceToken=" + echoed_cursor + " access=" + session.access_token
+                    + " refresh=" + session.refresh_token + " device=" + session.device_id
+                    + " context=swift-secret https://example.invalid/?secret=hidden user@example.invalid"}}}
+                transport = ScriptedTransport([(400, {}, body)])
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(login.FlowError) as raised:
+                    login.fetch_library_page(transport, session, 20, params)
+                self.assertEqual(raised.exception.reason, "http_error")
+                diagnostic = output.getvalue()
+                self.assertIn("MissingRequiredParameter", diagnostic)
+                self.assertIn("Missing swiftId", diagnostic)
+                for secret in (cursor, echoed_cursor, session.access_token, session.refresh_token,
+                               session.device_id, "swift-secret", "user@example.invalid", "https://example.invalid/"):
+                    self.assertNotIn(secret, diagnostic)
 
 
 if __name__ == "__main__":
