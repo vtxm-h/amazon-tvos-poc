@@ -2,6 +2,14 @@
 
 SwiftUI-App mit einem echten tvOS-Target ab tvOS 17. Die beiden Wiedergabetasten starten je einen öffentlichen Axinom-HLS-Testvektor. Der zweite Vektor verwendet FairPlay Streaming. Auf Apple TV laufen beide in `AVPlayerViewController`.
 
+## Prime Link Test
+
+Das Xcode-Scheme **Prime Link Test** baut eine eigene tvOS-App mit der Bundle-ID `org.playbacklab.PrimeLinkTest`. Das Scheme **FairPlayPOC** behält seine bestehende Bundle-ID.
+
+**Prime Link Test** enthält einen Beispieltitel mit öffentlichem Prime-Video-Link. Eine lokale Bibliothek im Format von [PrimeLinkTestLibrary.json](App/Library/Resources/PrimeLinkTestLibrary.json) kann die Beispieldaten ersetzen. Lege sie dazu als `ImportedLibrary.json` in `Library/Caches` des App-Containers ab und starte die App erneut. Der Beispieldatensatz stellt einen simulierten Kauf dar.
+
+Öffne **Filme**, dann den Titel und **In Prime Video öffnen**. tvOS übergibt den Link an eine installierte App, die dafür registriert ist. Die Bibliotheks-App hat keine Amazon-Anmeldung. Der UI-Test `testImportedPrimeVideoLinkReportsUnavailableDestination` verwendet das Test-Scheme im Simulator ohne Prime Video.
+
 ## Stand am 27. November 2026
 
 | Prüfung | Status | Ergebnis |

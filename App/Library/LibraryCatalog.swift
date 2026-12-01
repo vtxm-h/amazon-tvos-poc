@@ -83,6 +83,7 @@ struct LibraryTitle: Decodable, Identifiable, Sendable {
     let number: Int?
     let entitlement: Entitlement
     let playbackAvailability: PlaybackAvailability
+    var primeVideoURL: URL?
 }
 
 struct LibraryAcquisition: Decodable, Sendable {
@@ -233,6 +234,27 @@ struct LibraryCatalog: Sendable {
         return children(of: title.id).contains { season in
             !purchases(for: season.id).isEmpty || children(of: season.id).contains { !purchases(for: $0.id).isEmpty }
         }
+    }
+
+    func primeVideoDetailURL(for id: LibraryID) -> URL? {
+        guard source.kind == .localImport,
+              let title = titlesByID[id], title.kind == .movie || title.kind == .episode,
+              let url = title.primeVideoURL,
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "www.primevideo.com",
+              parts.user == nil, parts.password == nil, parts.port == nil else { return nil }
+
+        let segments = parts.percentEncodedPath.split(separator: "/")
+        let prefix: [Substring] = segments.starts(with: ["region", "eu"]) ? ["region", "eu", "detail"] : ["detail"]
+        guard segments.starts(with: prefix), (1...2).contains(segments.count - prefix.count),
+              let identifier = segments.last,
+              identifier.range(of: #"^[A-Za-z0-9][A-Za-z0-9.-]{9,127}$"#, options: .regularExpression) != nil else {
+            return nil
+        }
+
+        // Rebuild the public detail link without the display slug or any query parameters.
+        let path = (prefix + [identifier]).joined(separator: "/")
+        return URL(string: "https://www.primevideo.com/\(path)")
     }
 
     func playbackSelection(for id: LibraryID) -> LibraryPlaybackSelection? {

@@ -18,6 +18,7 @@ struct LibraryCatalogChecks {
                 ("purchases, episode rights and playback availability remain separate", { try rights(catalog) }),
                 ("deterministic sorting, filtering and empty library", { try ordering(catalog) }),
                 ("generated 400-record workload", scale),
+                ("only explicit public Prime Video title links can be opened", primeVideoLinks),
             ]
             for (name, check) in checks {
                 try check()
@@ -132,6 +133,41 @@ struct LibraryCatalogChecks {
         try require(imported[LibraryID("m")]?.entitlement == .denied
                     && imported[LibraryID("m")]?.playbackAvailability == .unavailable, "explicit negative vs unknown")
         try rejects(.invalidMetadata, data: document([denied], source: "demonstration"))
+    }
+
+    private static func primeVideoLinks() throws {
+        let id = LibraryID("link")
+        let approved: [(String, String)] = [
+            ("https://www.primevideo.com/detail/B000000001", "https://www.primevideo.com/detail/B000000001"),
+            ("https://www.primevideo.com/region/eu/detail/Beispielfilm/0NW4P371MNSJ4Q6JS5KVBIDW8Q?ref_=test#fragment",
+             "https://www.primevideo.com/region/eu/detail/0NW4P371MNSJ4Q6JS5KVBIDW8Q"),
+            ("https://www.primevideo.com/detail/amzn1.dv.gti.00000000-0000-0000-0000-000000000001",
+             "https://www.primevideo.com/detail/amzn1.dv.gti.00000000-0000-0000-0000-000000000001")
+        ]
+        for (input, expected) in approved {
+            let item = title("link", extra: ["primeVideoURL": input])
+            let imported = try LocalLibraryRepository.decode(document([item]))
+            try require(imported.primeVideoDetailURL(for: id)?.absoluteString == expected, "validated detail URL")
+            let demo = try LocalLibraryRepository.decode(document([item], source: "demonstration"))
+            try require(demo.primeVideoDetailURL(for: id) == nil, "demo must never launch a provider")
+        }
+        let rejected = [
+            "http://www.primevideo.com/detail/B000000001",
+            "https://www.primevideo.com.example.invalid/detail/B000000001",
+            "https://user@www.primevideo.com/detail/B000000001",
+            "https://www.primevideo.com:8443/detail/B000000001",
+            "https://www.primevideo.com/watch/B000000001",
+            "https://www.primevideo.com/detail/B000000001%2Fexample",
+            "https://www.primevideo.com/region/eu/detail/"
+        ]
+        for input in rejected {
+            let catalog = try LocalLibraryRepository.decode(document([title("link", extra: ["primeVideoURL": input])]))
+            try require(catalog.primeVideoDetailURL(for: id) == nil, "invalid target must be unavailable")
+        }
+        let noLink = try LocalLibraryRepository.decode(document([title("link", extra: [
+            "providerIDs": [["namespace": "asin", "value": "B000000001", "marketplace": "DE"]]
+        ])]))
+        try require(noLink.primeVideoDetailURL(for: id) == nil, "provider identifiers alone must not create links")
     }
 
     private static func ordering(_ catalog: LibraryCatalog) throws {

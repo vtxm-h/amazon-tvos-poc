@@ -26,6 +26,7 @@
 		0000000000000000000000D8 /* DemoPrimeCatalogSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000074 /* DemoPrimeCatalogSource.swift */; };
 		0000000000000000000000D9 /* PrimeFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000075 /* PrimeFavorites.swift */; };
 		0000000000000000000000DA /* DemoPrimeLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000076 /* DemoPrimeLibrary.json */; };
+		0000000000000000000000DB /* PrimeLinkTestLibrary.json in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000077 /* PrimeLinkTestLibrary.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -60,6 +61,7 @@
 		000000000000000000000074 /* DemoPrimeCatalogSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DemoPrimeCatalogSource.swift; path = App/Library/Prime/DemoPrimeCatalogSource.swift; sourceTree = "<group>"; };
 		000000000000000000000075 /* PrimeFavorites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrimeFavorites.swift; path = App/Library/Prime/PrimeFavorites.swift; sourceTree = "<group>"; };
 		000000000000000000000076 /* DemoPrimeLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = DemoPrimeLibrary.json; path = App/Library/Resources/DemoPrimeLibrary.json; sourceTree = "<group>"; };
+		000000000000000000000077 /* PrimeLinkTestLibrary.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = PrimeLinkTestLibrary.json; path = App/Library/Resources/PrimeLinkTestLibrary.json; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -95,6 +97,7 @@
 				000000000000000000000074 /* DemoPrimeCatalogSource.swift */,
 				000000000000000000000075 /* PrimeFavorites.swift */,
 				000000000000000000000076 /* DemoPrimeLibrary.json */,
+				000000000000000000000077 /* PrimeLinkTestLibrary.json */,
 				000000000000000000000004 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -185,6 +188,7 @@
 			files = (
 				0000000000000000000000D5 /* DemoLibrary.json in Resources */,
 				0000000000000000000000DA /* DemoPrimeLibrary.json in Resources */,
+				0000000000000000000000DB /* PrimeLinkTestLibrary.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -257,6 +261,19 @@
 			};
 			name = Release;
 		};
+		00000000000000000000002A /* PrimeLinkTest */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = appletvos;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = PrimeLinkTest;
+		};
 		00000000000000000000000D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -264,6 +281,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = S4Z5FH29J4;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = PrimeLinkTestLibrary.json;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "FairPlay POC";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -282,6 +300,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = S4Z5FH29J4;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = PrimeLinkTestLibrary.json;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "FairPlay POC";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -292,6 +311,25 @@
 				TARGETED_DEVICE_FAMILY = 3;
 			};
 			name = Release;
+		};
+		00000000000000000000002B /* PrimeLinkTest */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = S4Z5FH29J4;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Prime Link Test";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.playbacklab.PrimeLinkTest;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) PRIME_LINK_TEST";
+				TARGETED_DEVICE_FAMILY = 3;
+			};
+			name = PrimeLinkTest;
 		};
 		000000000000000000000024 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -317,6 +355,18 @@
 			};
 			name = Release;
 		};
+		00000000000000000000002C /* PrimeLinkTest */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.playbacklab.PrimeLinkTestUITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				TARGETED_DEVICE_FAMILY = 3;
+				TEST_TARGET_NAME = FairPlayPOC;
+			};
+			name = PrimeLinkTest;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -325,6 +375,7 @@
 			buildConfigurations = (
 				00000000000000000000000B /* Debug */,
 				00000000000000000000000C /* Release */,
+				00000000000000000000002A /* PrimeLinkTest */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -334,6 +385,7 @@
 			buildConfigurations = (
 				00000000000000000000000D /* Debug */,
 				00000000000000000000000E /* Release */,
+				00000000000000000000002B /* PrimeLinkTest */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -343,6 +395,7 @@
 			buildConfigurations = (
 				000000000000000000000024 /* Debug */,
 				000000000000000000000025 /* Release */,
+				00000000000000000000002C /* PrimeLinkTest */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
