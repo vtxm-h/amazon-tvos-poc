@@ -49,7 +49,7 @@ Zwei Bedienbefunde bleiben aus dem nativen Gerätelauf offen: Beim Hoch- und Her
 
 Die isolierten Swift-Prüfungen decken den Formular- und MFA-Ablauf, Registrierung, Refresh, die vorher gefundenen HTML-Fehlerinterpretationen, eine synthetische 23-Seiten-Bibliothek und den Sitzungslebenszyklus ab. Die Testdaten enthalten keine aufgezeichneten Kontodaten. Der [GitHub-Workflow](../.github/workflows/native-device-library.yml) kompiliert auf macOS, baut für tvOS-Simulator und Gerät und prüft den Anmeldedialog sowie die vorhandene Bibliotheksnavigation.
 
-Der [erfolgreiche macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) prüfte den ursprünglichen Geräteclient-Codecommit `3c10688ba9cde8f1ff608e098c7df65b084d14b9` mit Xcode 26.6. Der Gesamtlauf war erfolgreich. Dieser Lauf ging der oben beschriebenen Coverkorrektur voraus.
+Der [erfolgreiche macOS-/tvOS-Lauf der Coverkorrektur](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46734671371) prüfte Codecommit `cc7b27407db2b485892556846c1e78a60834a7d6` mit Xcode 26.6. Alle 83 Swift-Prüfungen, beide tvOS-Builds und die zwei vorhandenen UI-Tests bestanden. Der ursprüngliche Geräteclient war zuvor bereits im [Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) geprüft worden.
 
 | Prüfung | Ergebnis |
 | --- | --- |
@@ -57,6 +57,7 @@ Der [erfolgreiche macOS-/tvOS-Lauf](https://github.com/vtxm-h/amazon-tvos-poc/ac
 | Native Geräteauthentifizierung | 6 Prüfgruppen bestanden |
 | Native Kaufbibliothek mit synthetischen Antworten | 5 Prüfgruppen bestanden, einschließlich 23 Seiten / 445 Einträge / 444 Titel |
 | Nativer Sitzungslebenszyklus | 7 Prüfgruppen bestanden, einschließlich Refresh-Rotation, Abmeldung während einer Antwort und OTP-Abbruch |
+| Covercache | 4 Prüfungen bestanden: synchroner Bildtreffer, gemeinsamer Download trotz Kachel-Abbruch, Dateicache bei neuer Instanz und Wiederholung nach ungültigen Daten |
 | tvOS-Simulatorbuild | Erfolgreich kompiliert |
 | tvOS-Gerätebuild | Ohne Signierung erfolgreich kompiliert |
 | Konto- und Bibliotheks-UI | Beide Tests bestanden: native Anmeldefelder mit leerem Schlüsselbund; Grid-Navigation und Fokus nach Rückkehr aus Filmdetails |
@@ -74,6 +75,15 @@ Der vorhandene separate Checkout liegt unter `/Users/benlax/Main/Projekte/Standa
 
 ```bash
 cd "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-device-library" &&
+open FairPlayPOC.xcodeproj
+```
+
+Für eine neuere Version im vorhandenen Checkout:
+
+```bash
+cd "/Users/benlax/Main/Projekte/Standards/Build/codex/amazon-tvos-native-device-library" &&
+git fetch origin feature/native-device-library &&
+git merge --ff-only origin/feature/native-device-library &&
 open FairPlayPOC.xcodeproj
 ```
 

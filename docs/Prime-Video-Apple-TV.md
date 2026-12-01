@@ -186,3 +186,9 @@ Beim Hoch- und Herunterscrollen laden die Cover laut Nutzer erneut, und ein Play
 
 Der [abschließende CI-Lauf für `3c10688`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46717411238) bestand unter Xcode 26.6: 79 Swift-Prüfungen, Simulatorbuild, unsignierter Gerätebuild und zwei UI-Tests. Der Konto-UI-Test verwendet eine ad hoc signierte Simulator-App, damit die reale Keychain-Abfrage mit einer App-Identität ausgeführt wird. In diesem CI-Lauf wurde kein Amazon-Konto angemeldet und wurden keine Zugangsdaten an Amazon geschickt. Der native Nutzerlauf oben erfolgte separat auf dem physischen Apple TV.
 
+## 14. Covercache nach dem nativen Gerätelauf
+
+Die beim Scrollen erneut ladenden Cover verwendeten jeweils ein eigenes `AsyncImage`. Codecommit `cc7b27407db2b485892556846c1e78a60834a7d6` ersetzt dies durch einen gemeinsamen Bildspeicher und einen begrenzten Dateicache. Kacheln und Detailansichten teilen heruntergeladene Bilder. Ein Kachelwechsel beendet den gemeinsamen Download nicht. Bilder werden vor der Anzeige auf höchstens 960 Pixel an der längsten Seite verkleinert; die Cachebudgets betragen 64 MiB für Bitmaps und 128 MiB für Dateien. Nach Verdrängung aus dem Speicher erfolgt ein erneutes Dekodieren aus der Datei, solange tvOS oder die Cachebegrenzung sie nicht entfernt haben.
+
+Der [CI-Lauf für diese Korrektur](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46734671371) bestand unter Xcode 26.6: 83 Swift-Prüfungen einschließlich vier gezielter Cachefälle, Simulatorbuild, unsignierter Gerätebuild und zwei UI-Tests. Das Scrollverhalten dieser neuen Version wurde noch nicht am physischen Apple TV bestätigt. Der Play-Button ist im Detailview vorhanden; für seine Aktivierung fehlt weiterhin die Verbindung des Geräteclients zum titelbezogenen Ressourcen- und FairPlay-Lizenzabruf. Der Coverfix fügt keine Amazon-Wiedergabe hinzu.
+
