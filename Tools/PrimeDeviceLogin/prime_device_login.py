@@ -589,6 +589,7 @@ def parse_library_page(document: dict, start_index: int) -> dict:
     for path, nodes in lists:
         raw_nodes += len(nodes)
         model_keys = set()
+        list_parsed = 0
         for element in nodes:
             model = element.get("model", element) if isinstance(element, dict) else None
             if not isinstance(model, dict):
@@ -599,14 +600,34 @@ def parse_library_page(document: dict, start_index: int) -> dict:
             item = library_item(element)
             if item is not None:
                 parsed_nodes += 1
+                list_parsed += 1
                 # Deduplicate identical normalized entries only; retain conflicting
                 # metadata for an ID rather than silently discarding an edition.
                 fingerprint = json.dumps(item, sort_keys=True)
                 if fingerprint not in seen:
                     seen.add(fingerprint)
                     entries.append(item)
-        list_shapes.append({"path": path, "raw_nodes": len(nodes), "model_keys": sorted(model_keys)[:60]})
-    if entries and empty_marker:
+        list_shapes.append({"path": path, "raw_nodes": len(nodes), "parsed_nodes": list_parsed,
+                            "title_bearing": list_parsed > 0, "model_keys": sorted(model_keys)[:60]})
+
+    # Responses can mirror the same titles in more than one layout. Advance by
+    # raw slots from one primary source family, never by normalized title count
+    # or by all widgets in the response.
+    def source_family(path):
+        for rank, name in enumerate(("titles", "collectionItemList", "collections", "dataWidgetModels")):
+            prefix = root_path + "." + name
+            if path == prefix or path.startswith(prefix + "["):
+                return rank, name
+        return 4, path.rsplit(".", 1)[0]
+
+    title_lists = [item for item in list_shapes if item["title_bearing"]]
+    primary = min((source_family(item["path"]) for item in title_lists), default=None)
+    advance_lists = [item for item in list_shapes if primary is not None and source_family(item["path"]) == primary]
+    advance_nodes = sum(item["raw_nodes"] for item in advance_lists)
+    # An empty widget-only response is not evidence that the library ended.
+    content_lists = [item for item in list_shapes if not item["path"].endswith(".dataWidgetModels")]
+    recognized_empty = bool(content_lists) and all(item["raw_nodes"] == 0 for item in content_lists)
+    if empty_marker and (entries or any(item["raw_nodes"] > 0 for item in content_lists)):
         outcome = "conflicting_library_response"
     elif entries:
         outcome = "page_received"
@@ -618,6 +639,11 @@ def parse_library_page(document: dict, start_index: int) -> dict:
         "schema_version": 1, "scope": "single_requested_page", "start_index": start_index,
         "marketplace": MARKETPLACE_DE, "retrieved_at": int(time.time()), "result": outcome,
         "raw_nodes": raw_nodes, "parsed_nodes": parsed_nodes,
+        "advance_nodes": advance_nodes,
+        "offset_source": primary[1] if primary else None,
+        "offset_source_paths": [item["path"] for item in advance_lists],
+        "unparsed_source_nodes": sum(item["raw_nodes"] - item["parsed_nodes"] for item in advance_lists),
+        "recognized_empty_content_array": recognized_empty,
         "identical_duplicates": parsed_nodes - len(entries),
         "unique_title_ids": len({item["id"] for item in entries}), "items": entries,
         "shape": {"top_level_keys": shape_keys(document), "resource_keys": shape_keys(root),
@@ -631,6 +657,103 @@ def read_library_page(transport, session: DeviceSession, start_index: int = 0) -
     response = transport.request("library", "GET", library_request_url(session, start_index), headers)
     document = json_response(response, "library")
     return parse_library_page(document, start_index)
+
+
+def read_all_library_pages(transport, session: DeviceSession, session_path: Path,
+                           max_pages: int = 100) -> dict:
+    """Enumerate the reference offset API, preserving partial results on failure.
+
+    The stopping response is recorded. Reaching it does not independently prove
+    that Amazon returned a complete, stable snapshot of account entitlements.
+    """
+    if max_pages < 1:
+        raise FlowError("library", "invalid_max_pages")
+    started_at = int(time.time())
+    entries, pages = [], []
+    seen_items, seen_pages = set(), set()
+    start_index = 0
+    stop_reason, result = "max_pages", "partial"
+    total_parsed = 0
+    unparsed_source_nodes = 0
+    previous_source_paths = set()
+    try:
+        for number in range(1, max_pages + 1):
+            if session.expires_at <= time.time() + 60:
+                refresh_session(transport, session)
+                save_session(session_path, session)
+                report("refresh", result="tokens_saved")
+            page = read_library_page(transport, session, start_index)
+            summary = {key: value for key, value in page.items() if key != "items"}
+            summary["page_number"] = number
+            pages.append(summary)
+            total_parsed += page["parsed_nodes"]
+            unparsed_source_nodes += page["unparsed_source_nodes"]
+            for item in page["items"]:
+                fingerprint = json.dumps(item, sort_keys=True)
+                if fingerprint not in seen_items:
+                    seen_items.add(fingerprint)
+                    entries.append(item)
+            report("library_page", page=number, start_index=start_index, result=page["result"],
+                   entries=len(page["items"]), advance_nodes=page["advance_nodes"])
+
+            if page["result"] == "empty_customer_list":
+                stop_reason, result = "empty_customer_list", "enumeration_finished"
+                break
+            # A source observed carrying titles may later be an empty array,
+            # including dataWidgetModels, which otherwise is metadata-ambiguous.
+            matching_sources = [item for item in page["shape"]["lists"]
+                                if item["path"] in previous_source_paths]
+            other_content_nonempty = any(item["raw_nodes"] > 0 for item in page["shape"]["lists"]
+                                         if not item["path"].endswith(".dataWidgetModels"))
+            known_source_empty = (bool(matching_sources) and not other_content_nonempty
+                                  and all(item["raw_nodes"] == 0 for item in matching_sources))
+            if (not page["items"] and page["result"] == "no_parseable_titles"
+                    and (page["recognized_empty_content_array"] or known_source_empty)):
+                stop_reason, result = "empty_content_array", "enumeration_finished"
+                break
+            if page["result"] != "page_received":
+                stop_reason = page["result"]
+                break
+            page_fingerprint = tuple(sorted({item["id"] for item in page["items"]}))
+            if page_fingerprint in seen_pages:
+                stop_reason = "repeated_page"
+                break
+            seen_pages.add(page_fingerprint)
+            advance = page["advance_nodes"]
+            if advance <= 0:
+                stop_reason = "zero_advance"
+                break
+            previous_source_paths = set(page["offset_source_paths"])
+            start_index += advance
+    except FlowError as error:
+        stop_reason = error.reason
+        pages.append({"page_number": len(pages) + 1, "start_index": start_index,
+                      "result": "request_failed", "stage": error.stage, "reason": error.reason})
+    except (KeyboardInterrupt, EOFError):
+        stop_reason = "cancelled"
+    except OSError:
+        stop_reason = "local_io_failed"
+
+    if result == "enumeration_finished" and unparsed_source_nodes:
+        # Finish traversing the response sequence, but do not replace a prior
+        # successful export while source rows remain unparsed.
+        stop_reason, result = "unparsed_source_entries", "partial"
+
+    type_ids = {}
+    for item in entries:
+        type_ids.setdefault(item.get("contentType", "unknown"), set()).add(item["id"])
+    return {
+        "schema_version": 1, "scope": "offset_enumeration", "marketplace": session.marketplace,
+        "started_at": started_at, "retrieved_at": int(time.time()),
+        "result": result, "stop_reason": stop_reason,
+        "pagination_method": "offset_by_raw_title_array_entries",
+        "snapshot_completeness": "not_independently_verified",
+        "max_pages": max_pages, "next_start_index": start_index, "page_count": len(pages),
+        "unique_title_ids": len({item["id"] for item in entries}), "entry_count": len(entries),
+        "identical_duplicates": total_parsed - len(entries), "unparsed_source_nodes": unparsed_source_nodes,
+        "counts_by_content_type": {key: len(ids) for key, ids in sorted(type_ids.items())},
+        "items": entries, "pages": pages,
+    }
 
 
 def default_session_path() -> Path:
@@ -683,16 +806,21 @@ def load_session(path: Path) -> DeviceSession:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Lokaler Prime-Video-Gerätelogin nach ScriptGod (SHIELD-Profil).")
-    parser.add_argument("command", choices=("login", "check", "refresh", "library"))
+    parser.add_argument("command", choices=("login", "check", "refresh", "library", "library-all"))
     parser.add_argument("--session", type=Path, default=default_session_path(), help="Lokale Sitzungsdatei (Standard: außerhalb des Repositorys).")
     parser.add_argument("--replace", action="store_true", help="Bei login ausdrücklich eine neue Gerätesitzung anlegen.")
     parser.add_argument("--start-index", type=int, default=0, help="Bibliotheksseite ab diesem Index; 0 lädt die erste Seite.")
-    parser.add_argument("--output", type=Path, help="Zieldatei für die gelesene Bibliotheksseite.")
+    parser.add_argument("--output", type=Path, help="Zieldatei für die Bibliotheksseite oder den Bibliotheksabruf.")
+    parser.add_argument("--max-pages", type=int, default=100, help="Maximale Seitenzahl für library-all (Standard: 100).")
     args = parser.parse_args(argv)
     if args.replace and args.command != "login":
         parser.error("--replace ist nur mit login möglich")
-    if args.start_index < 0 or (args.command != "library" and (args.start_index or args.output)):
-        parser.error("--start-index muss nichtnegativ sein; --start-index und --output sind nur mit library möglich")
+    if args.start_index < 0 or (args.command != "library" and args.start_index):
+        parser.error("--start-index muss nichtnegativ sein und ist nur mit library möglich")
+    if args.output and args.command not in {"library", "library-all"}:
+        parser.error("--output ist nur mit library oder library-all möglich")
+    if args.max_pages < 1 or (args.command != "library-all" and args.max_pages != 100):
+        parser.error("--max-pages muss positiv sein und ist nur mit library-all möglich")
     try:
         transport = Transport()
         registered = False
@@ -724,6 +852,21 @@ def main(argv=None) -> int:
             report("refresh", result="tokens_saved")
         read_marketplace(transport, session)
         save_session(args.session, session)
+        if args.command == "library-all":
+            output = args.output or args.session.parent / "library.json"
+            partial_output = output.with_name(output.stem + ".partial" + output.suffix)
+            if args.session.resolve() in {output.resolve(), partial_output.resolve()}:
+                raise FlowError("library", "output_conflicts_with_session")
+            library = read_all_library_pages(transport, session, args.session, args.max_pages)
+            finished = library["result"] == "enumeration_finished"
+            destination = output if finished else partial_output
+            save_private_json(destination, library)
+            report("library", result=library["result"], stop_reason=library["stop_reason"],
+                   pages=library["page_count"], titles=library["unique_title_ids"],
+                   entries=library["entry_count"], unparsed_source_nodes=library["unparsed_source_nodes"])
+            report("library", counts_by_content_type=json.dumps(library["counts_by_content_type"], ensure_ascii=False))
+            report("library", result="saved", path=json.dumps(str(destination), ensure_ascii=False))
+            return 0 if finished else 130 if library["stop_reason"] == "cancelled" else 1
         if args.command == "library":
             output = args.output or args.session.parent / f"library-page-{args.start_index}.json"
             if output.resolve() == args.session.resolve():

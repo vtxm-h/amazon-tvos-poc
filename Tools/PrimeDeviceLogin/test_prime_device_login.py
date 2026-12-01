@@ -309,6 +309,106 @@ This site requires JavaScript to function correctly. Please enable JavaScript.</
                 self.assertNotIn(secret, saved.read_text())
                 self.assertNotIn(secret, output.getvalue())
 
+    def test_library_all_uses_raw_offsets_continues_short_pages_and_reports_parse_gap(self):
+        a = {"catalogId": "a", "title": "Movie A", "contentType": "MOVIE"}
+        b = {"catalogId": "b", "title": "Season B", "contentType": "SEASON"}
+        c = {"catalogId": "c", "title": "Movie C", "contentType": "MOVIE"}
+        first = {"resource": {"collectionItemList": [a, a, b, {"title": "Unparsed title slot"}],
+                              "dataWidgetModels": [{"widgetType": "heading"}]}}
+        second = {"resource": {"collectionItemList": [c]}}
+        empty = {"resource": {"collectionItemList": []}}
+        transport = ScriptedTransport([(200, {}, first), (200, {}, second), (200, {}, empty)])
+        session = login.DeviceSession("access", "refresh", "f" * 32, 3600, int(time.time()) + 3600,
+                                      marketplace=login.MARKETPLACE_DE)
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            result = login.read_all_library_pages(transport, session, Path(folder) / "device-session.json")
+        self.assertEqual(result["result"], "partial")
+        self.assertEqual(result["stop_reason"], "unparsed_source_entries")
+        self.assertEqual({item["id"] for item in result["items"]}, {"a", "b", "c"})
+        self.assertEqual(len(result["items"]), 3)
+        self.assertEqual(result["counts_by_content_type"], {"MOVIE": 2, "SEASON": 1})
+        query = [parse_qs(urlsplit(request[2]).query) for request in transport.requests]
+        self.assertNotIn("startIndex", query[0])
+        self.assertEqual(query[1]["startIndex"], ["4"])
+        self.assertEqual(query[2]["startIndex"], ["5"])
+        self.assertIn("stop_reason", result)
+        # With every source row parsed, the same short-page traversal finishes.
+        first["resource"]["collectionItemList"] = [a, a, b]
+        transport = ScriptedTransport([(200, {}, first), (200, {}, second), (200, {}, empty)])
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            finished = login.read_all_library_pages(transport, session, Path(folder) / "device-session.json")
+        self.assertEqual(finished["result"], "enumeration_finished")
+        self.assertEqual(finished["stop_reason"], "empty_content_array")
+        self.assertEqual(finished["unique_title_ids"], 3)
+
+    def test_empty_previous_source_cannot_hide_a_nonempty_unparsed_content_array(self):
+        first = {"resource": {"titles": [{"collectionItemList": [{"catalogId": "a", "title": "A"}]}]}}
+        for marker in ([], [{"textType": "EMPTY_CUSTOMER_LIST"}]):
+            last = {"resource": {"titles": [{"collectionItemList": []}],
+                                 "collectionItemList": [{"title": "Unparsed title"}], "dataWidgetModels": marker}}
+            transport = ScriptedTransport([(200, {}, first), (200, {}, last)])
+            session = login.DeviceSession("access", "refresh", "f" * 32, 3600, int(time.time()) + 3600,
+                                          marketplace=login.MARKETPLACE_DE)
+            with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+                result = login.read_all_library_pages(transport, session, Path(folder) / "device-session.json")
+            self.assertEqual(result["result"], "partial")
+            self.assertEqual(result["items"][0]["id"], "a")
+
+    def test_library_all_does_not_double_advance_mirrored_title_arrays(self):
+        rows = [{"catalogId": "a", "title": "A"}, {"catalogId": "b", "title": "B"}]
+        body = {"resource": {"collections": [{"collectionItemList": rows}],
+                              "titles": [{"collectionItemList": rows}],
+                              "dataWidgetModels": [{"widgetType": "heading"}]}}
+        page = login.parse_library_page(body, 0)
+        self.assertEqual(page["raw_nodes"], 5)
+        self.assertEqual(page["advance_nodes"], 2)
+        self.assertEqual(page["unique_title_ids"], 2)
+        # A sibling group still occupies source positions even if its entries
+        # cannot yet be normalized by our item parser.
+        body["resource"]["titles"].append({"collectionItemList": [{"title": "Missing identifier"}]})
+        grouped = login.parse_library_page(body, 0)
+        self.assertEqual(grouped["advance_nodes"], 3)
+        self.assertEqual(grouped["unparsed_source_nodes"], 1)
+
+    def test_library_all_repeated_page_http_failure_and_page_limit_remain_partial(self):
+        body = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "Movie A"}]}}
+        cases = [([(200, {}, body), (200, {}, body)], 100),
+                 ([(200, {}, body), (200, {}, {"resource": {"collectionItemList": [
+                     {"catalogId": "a", "title": "Updated title, same ID"}]}})], 100),
+                 ([(200, {}, body), (503, {}, {"error": "server_error"})], 100),
+                 ([(200, {}, body)], 1)]
+        session = login.DeviceSession("access", "refresh", "f" * 32, 3600, int(time.time()) + 3600,
+                                      marketplace=login.MARKETPLACE_DE)
+        for responses, limit in cases:
+            with self.subTest(limit=limit, response_count=len(responses)):
+                transport = ScriptedTransport(responses)
+                with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+                    result = login.read_all_library_pages(transport, session, Path(folder) / "device-session.json", max_pages=limit)
+                self.assertEqual(result["result"], "partial")
+                self.assertEqual(result["items"][0]["id"], "a")
+                self.assertLessEqual(len(transport.requests), 2)
+
+    def test_partial_library_all_run_preserves_prior_finished_export(self):
+        body = {"resource": {"collectionItemList": [{"catalogId": "a", "title": "Movie A"}]}}
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "device-session.json"
+            login.save_session(session_path, login.DeviceSession("access-secret", "refresh-secret", "a" * 32,
+                               3600, int(time.time()) + 3600, marketplace=login.MARKETPLACE_DE))
+            existing = Path(folder) / "library.json"
+            previous = b'{"previous_export":"keep"}\n'
+            existing.write_bytes(previous)
+            transport = ScriptedTransport([(200, {}, STARTUP), (200, {}, body), (503, {}, {"error": "server_error"})])
+            with patch.object(login, "Transport", return_value=transport), contextlib.redirect_stdout(io.StringIO()):
+                self.assertNotEqual(login.main(["library-all", "--session", str(session_path)]), 0)
+            self.assertEqual(existing.read_bytes(), previous)
+            partial = Path(folder) / "library.partial.json"
+            self.assertEqual(stat.S_IMODE(partial.stat().st_mode), 0o600)
+            saved = json.loads(partial.read_text())
+            self.assertEqual(saved["result"], "partial")
+            self.assertEqual(saved["items"][0]["id"], "a")
+            self.assertNotIn("access-secret", partial.read_text())
+            self.assertNotIn("refresh-secret", partial.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

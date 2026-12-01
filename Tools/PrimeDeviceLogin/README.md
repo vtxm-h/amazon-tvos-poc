@@ -2,7 +2,7 @@
 
 This tool implements ScriptGod's existing SHIELD-reference login and device registration using Python 3.9+ and the standard library. It is an executable local experiment, not a replacement for the tvOS app.
 
-**Live results, 2026-12-01:** The user completed login and MFA on the Mac with code commit `48fb6e3dec815994f2b56b1a3906a7eafd29ae4f`. Amazon returned HTTP 200 from device registration; the tool parsed and saved the bearer tokens and then received the DE marketplace from `GetAppStartupConfig`. In a subsequent process, the user loaded that saved session and successfully renewed its access token (`refresh http=200`), followed by another DE startup response, without entering credentials again. Both sanitized terminal transcripts are recorded below. Library retrieval is the newly implemented next operation; no live library result or native FairPlay result is claimed here.
+**Live results, 2026-12-01:** The user completed login and MFA on the Mac with code commit `48fb6e3dec815994f2b56b1a3906a7eafd29ae4f`. Amazon returned HTTP 200 from device registration; the tool parsed and saved the bearer tokens and then received the DE marketplace from `GetAppStartupConfig`. In a subsequent process, the user successfully renewed the saved session (`refresh http=200`) without entering credentials again. With code commit `d5d9b31925391246420f6b4588d010dbd7dc902f`, the first real library request returned HTTP 200 and 20 entries, including the two previously tested films and season entries. Sanitized terminal excerpts are recorded below. Reading subsequent library pages is the newly implemented next operation; no successful full traversal or new native FairPlay result is claimed here.
 
 ## Run on the Mac
 
@@ -64,9 +64,27 @@ The source-backed explicit next-page request is also available:
 python3 Tools/PrimeDeviceLogin/prime_device_login.py library --start-index 20
 ```
 
-This selects `libraryNext/v2.js` with the supplied index. The index above is only a usage example; do not infer it from filtered or deduplicated title counts. The command reads **one requested page** and does not declare a complete purchase inventory. ScriptGod's library UI uses a local item-count heuristic, while its server-cursor parsing is implemented for different watchlist/home endpoints. We will use the actual nonempty library response to establish reliable continuation rather than importing those other endpoint contracts.
+This selects `libraryNext/v2.js` with the supplied index. The first observed user page contains 20 raw nodes and 20 parsed entries, so 20 is the next offset for that observed shape. In general, do not infer offsets from filtered or deduplicated title counts. This command reads **one requested page**. ScriptGod's library UI uses a local item-count heuristic, while its server-cursor parsing is implemented for different watchlist/home endpoints.
 
 `EMPTY_CUSTOMER_LIST` is recognized as an explicit empty-list marker. A successful HTTP response with an unknown structure is reported as `no_parseable_titles`, with sanitized shape diagnostics saved, rather than as an empty account. A title returned by the library is not converted into a fabricated purchase receipt, purchase date or Prime-subscription entitlement.
+
+### Read subsequent pages automatically
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_device_login.py library-all
+```
+
+The command starts with `libraryInitial` and follows `libraryNext` using the reference's offset mechanism. The offset advances by raw item slots in the selected primary title arrays before local filtering and deduplication. Metadata-only widgets and mirrored copies of the same title lists do not add another offset. Short nonempty pages are followed by another request; they are not treated as an end marker. The registered device identity and saved session are reused. An expiring token is renewed between pages when needed.
+
+The command prints progress per page and totals by returned content type. A traversal ending at an explicit empty-list marker or recognized empty content arrays is written to:
+
+```text
+~/Library/Application Support/PrimeTVPOC/library.json
+```
+
+The export records `pagination_method`, each requested offset, page metadata and the actual `stop_reason`. This is a completed traversal of that response sequence, not a server guarantee of an independently complete or immutable inventory. There is no inferred watchlist service token or unrelated home-rail cursor.
+
+On HTTP/schema failure, a repeated page, unparsed source entries, no offset progress or the default limit of 100 pages, acquired entries are retained in `library.partial.json` and the command returns a nonzero result. An empty prior source cannot hide a nonempty unparsed content array elsewhere in the response. An existing `library.json` is not overwritten by that partial attempt. The page limit can be set explicitly with `--max-pages`. Both export forms contain selected title metadata and sanitized response structure, not account/session credentials. Identical normalized entries are deduplicated; differing metadata for the same ID is preserved.
 
 ## Interpret the result
 
@@ -82,7 +100,7 @@ These lines now match the successful user-run transcript recorded below. When a 
 
 HTTP failures are reported without printing entire server response bodies, redirect URLs, authorization codes or tokens. Recognized API error codes are reported from a small fixed set; unknown codes are `unclassified`. Messages from designated login error containers can be printed as a bounded, redacted `amazon_message`. Generic alert classes, inline validation placeholders and `noscript` content are not treated as server rejection. A usable first sign-in form is submitted once before response errors are evaluated, as in ScriptGod. `login_page step=mfa` means an active OTP input was found, and `phase` distinguishes before/after credential submission. An active MFA form takes precedence over generic error text. Enter the TOTP code separately when prompted.
 
-The `library` command reads one page of returned library entries. It does not request a playback manifest or DRM license, or prove that the Android-reference session can obtain an Apple FairPlay playback context.
+The library commands read returned library metadata. They do not request a playback manifest or DRM license, or prove that the Android-reference session can obtain an Apple FairPlay playback context.
 
 ## Relationship to the current native app
 
@@ -90,7 +108,7 @@ Base project commit: `4829f03c313007b36ad9dbafa02e07c9bc80a858`, branch `feature
 
 That commit implements the separate LWA profile flow and accepts an optional `AuthorizedPrimeVideoSession` provider; it does not implement this device registration. Its pushed auth probe also has no `--purchase-library` command. The experiment is not wired to that nonexistent command.
 
-Device registration and renewal of the same saved session are now supported by successful user-run results. The next operation is the first actual library-page read. The next native change is a direct device-session sign-in path with its own credential store. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
+Device registration, renewal of the same saved session and the first actual library page are now supported by successful user-run results. The next operation is traversing the subsequent library pages. The next native change is a direct device-session sign-in path with its own credential store. It should not funnel these service tokens through the LWA `profile:user_id` flow or assume those two account-identifier namespaces match. Library and playback operations can then be added to the service session using measured responses. Existing player and UI code are untouched by this experiment.
 
 ## Source and validation
 
@@ -111,7 +129,7 @@ Run the bounded offline checks:
 python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v
 ```
 
-Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. They make no network calls.
+Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. Traversal cases cover raw offsets despite duplicates/unparsed slots, mirrored title arrays, short nonempty pages, repeated IDs, HTTP failure and page limits, and preservation of an existing finished export during a partial attempt. They make no network calls.
 
 ### First user-run observation, 2026-12-01
 
@@ -160,4 +178,21 @@ operation=startup result=marketplace_received marketplace=A1PA6795UKMFR9 market=
 operation=experiment result=session_check_complete
 ```
 
-This confirms loading the saved session in a new process, exchanging its refresh token at the selected identity domain, persisting the returned access token/expiry and receiving the DE startup response afterward. The implementation retains the registered device serial. It does not measure unlimited session lifetime or a device reboot. The new `library` command is implemented and checked locally; its first real account result is pending.
+This confirms loading the saved session in a new process, exchanging its refresh token at the selected identity domain, persisting the returned access token/expiry and receiving the DE startup response afterward. The implementation retains the registered device serial. It does not measure unlimited session lifetime or a device reboot. The subsequent library request is recorded below.
+
+### Successful first library page, 2026-12-01
+
+Evidence source: the terminal output supplied by the user after fetching code commit `d5d9b31925391246420f6b4588d010dbd7dc902f` and running `/tmp/prime-device-login.py library`. The session loaded without credential input. The following excerpt preserves the operation results and the two relevant playback-test titles:
+
+```text
+operation=session result=loaded
+operation=startup http=200
+operation=startup result=marketplace_received marketplace=A1PA6795UKMFR9 market=DE
+operation=library http=200
+operation=library result=page_received start_index=0 titles=20 entries=20 raw_nodes=20 scope=page
+operation=library_title number=1 title="Die purpurnen Flüsse" content_type="MOVIE"
+operation=library_title number=5 title="Dolores" content_type="MOVIE"
+operation=experiment result=library_page_read
+```
+
+The other displayed entries included three Game of Thrones seasons and additional films. The helper also reported saving `library-page-0.json` in the user's local application-support directory. The raw page and exported title IDs have not been collected here; the evidence is the supplied terminal transcript and the corresponding parser implementation. The observed library page contains both `MOVIE` and `SEASON` types. No next-page request or playback request appears in this run.
