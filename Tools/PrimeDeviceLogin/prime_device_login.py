@@ -3,7 +3,7 @@
 
 Derived from ScriptGod1337/amazon-vod-fireos at
 01d93d5d63a8795814a77299890abb601b7c131a (MIT; see SCRIPTGOD_LICENSE.txt).
-Credentials are entered locally. Diagnostics never contain response bodies,
+Credentials are entered locally. Diagnostics never contain entire response bodies,
 redirect query strings, passwords, authorization codes or bearer tokens.
 """
 from __future__ import annotations
@@ -197,30 +197,43 @@ class Form:
     attrs: dict
     values: dict = field(default_factory=dict)
     controls: dict = field(default_factory=dict)
+    hidden: bool = False
 
 
 class Forms(HTMLParser):
+    VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
+
     def __init__(self, body: bytes):
         super().__init__(convert_charrefs=True)
         self.forms: list[Form] = []
         self.authorization_codes: set[str] = set()
         self.current = None
         self.captcha = False
-        self.error_depth = 0
+        self.elements: list[tuple[str, bool, bool]] = []
         self.error_text: list[str] = []
         self.feed(body.decode("utf-8", errors="replace"))
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        parent_hidden = self.elements[-1][1] if self.elements else False
+        parent_error = self.elements[-1][2] if self.elements else False
+        classes = set((attrs.get("class") or "").split())
+        style = re.sub(r"\s+", "", attrs.get("style") or "").lower()
+        hidden = (parent_hidden or "hidden" in attrs or attrs.get("aria-hidden", "").lower() == "true"
+                  or bool(classes & {"aok-hidden", "a-hidden", "aok-invisible"})
+                  or "display:none" in style or "visibility:hidden" in style
+                  or tag in {"script", "style", "template"})
+        in_error = (parent_error or attrs.get("id") in {
+            "auth-error-message-box", "auth-error-message-id", "ap_error_page_message",
+            "auth-mfa-otpcode-missing-alert", "auth-mfa-otpcode-invalid-alert",
+        } or "a-alert-error" in classes)
+        if tag not in self.VOID_TAGS:
+            self.elements.append((tag, hidden, in_error))
         marker = " ".join(str(attrs.get(k, "")) for k in ("id", "name", "src", "action")).lower()
-        if "captcha" in marker:
+        if not hidden and tag in {"input", "img", "form"} and "captcha" in marker:
             self.captcha = True
-        if self.error_depth:
-            self.error_depth += 1
-        elif attrs.get("id") in {"auth-error-message-box", "auth-error-message-id", "ap_error_page_message"}:
-            self.error_depth = 1
         if tag == "form":
-            self.current = Form(attrs)
+            self.current = Form(attrs, hidden=hidden)
             self.forms.append(self.current)
         if (tag == "input" and attrs.get("type", "").lower() == "hidden"
                 and attrs.get("name") in {"openid.oa2.authorization_code", "authorization_code"}
@@ -228,27 +241,41 @@ class Forms(HTMLParser):
             self.authorization_codes.add(attrs["value"])
         if tag == "input" and self.current is not None and attrs.get("name"):
             name, kind = attrs["name"], attrs.get("type", "text").lower()
-            self.current.controls[name] = kind
+            if not hidden and "disabled" not in attrs:
+                self.current.controls[name] = kind
             if "disabled" not in attrs and kind not in {"submit", "button", "image", "file", "reset"}:
                 if kind not in {"checkbox", "radio"} or "checked" in attrs:
                     self.current.values[name] = attrs.get("value") or ""
-        if tag in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"} and self.error_depth:
-            self.error_depth -= 1
 
     def handle_endtag(self, tag):
         if tag == "form":
             self.current = None
-        if self.error_depth:
-            self.error_depth -= 1
+        for index in range(len(self.elements) - 1, -1, -1):
+            if self.elements[index][0] == tag:
+                del self.elements[index:]
+                break
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}:
+        if tag not in self.VOID_TAGS:
             self.handle_endtag(tag)
 
     def handle_data(self, data):
-        if self.error_depth and data.strip():
+        if self.elements and self.elements[-1][2] and not self.elements[-1][1] and data.strip():
             self.error_text.append(data.strip())
+
+
+def visible_login_hint(page: Forms, sensitive: list[str]) -> str:
+    """Only visible error text; redact inputs before truncating or printing."""
+    text = " ".join(page.error_text)
+    values = sensitive + [value for form in page.forms for value in form.values.values() if len(value) >= 6]
+    for value in sorted(set(filter(None, values)), key=len, reverse=True):
+        text = text.replace(value, "[redacted]")
+    text = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[email]", text)
+    text = re.sub(r"(?i)https?://\S+", "[url]", text)
+    text = re.sub(r"\b\d{6,}\b", "[number]", text)
+    text = re.sub(r"[A-Za-z0-9_+./|=-]{24,}", "[identifier]", text)
+    return " ".join(text.split())[:400]
 
 
 def auth_code(url: str) -> str | None:
@@ -265,6 +292,7 @@ def login_exchange(transport, identity: Identity, email: str, password: str, ask
     url, method, data = signin_url(identity), "GET", None
     headers = dict(LOGIN_HEADERS)
     password_sent, email_sent, mfa_count = False, False, 0
+    sensitive = [email, password, identity.device_id, identity.client_id, identity.verifier, identity.challenge]
     for _ in range(24):
         code = auth_code(url)
         if code:
@@ -289,10 +317,15 @@ def login_exchange(transport, identity: Identity, email: str, password: str, ask
             raise FlowError("login", "ambiguous_authorization_code")
         if page.captcha:
             raise FlowError("login", "captcha_requires_interactive_browser")
+        otp_form = next((f for f in page.forms if not f.hidden and f.controls.get("otpCode") not in (None, "hidden")), None)
+        signin_form = next((f for f in page.forms if not f.hidden and ("password" in f.controls or "email" in f.controls)), None)
+        report("login_page", step="mfa" if otp_form is not None else "credentials" if signin_form is not None else "unknown",
+               visible_error="yes" if page.error_text else "no")
         if page.error_text:
-            raise FlowError("login", "amazon_login_error")
-        otp_form = next((f for f in page.forms if "otpCode" in f.controls), None)
-        signin_form = next((f for f in page.forms if "password" in f.controls or "email" in f.controls), None)
+            report("login", amazon_message=json.dumps(visible_login_hint(page, sensitive), ensure_ascii=True))
+            # Like ScriptGod: an active MFA form takes precedence over a generic error.
+            if otp_form is None:
+                raise FlowError("login", "amazon_login_error")
         if otp_form is not None:
             mfa_count += 1
             if mfa_count > 3:
@@ -300,6 +333,7 @@ def login_exchange(transport, identity: Identity, email: str, password: str, ask
             form = otp_form
             values = dict(form.values)
             values["otpCode"] = ask_otp().strip()
+            sensitive.append(values["otpCode"])
             values["rememberDevice"] = ""
             if not values["otpCode"]:
                 raise FlowError("login", "empty_mfa_code")

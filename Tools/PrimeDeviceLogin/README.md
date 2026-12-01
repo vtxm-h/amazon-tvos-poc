@@ -54,7 +54,7 @@ operation=experiment result=registration_and_startup_complete
 
 These are examples, not measured live results. When a saved session is reused, the final result is `session_check_complete` instead. A successful startup response shows the response received with the session; it does not by itself establish which server-side authorization checks were applied.
 
-HTTP failures are reported without printing server response bodies, redirect URLs, authorization codes or tokens. Recognized error codes are reported from a small fixed set; unknown codes are `unclassified`. Login forms can change, so the first real account run remains necessary.
+HTTP failures are reported without printing entire server response bodies, redirect URLs, authorization codes or tokens. Recognized API error codes are reported from a small fixed set; unknown codes are `unclassified`. Visible login-form error messages are printed as a bounded, redacted `amazon_message`. `login_page step=mfa` means an active OTP input was found. Hidden error placeholders are ignored, and an active MFA form takes precedence over generic error text, as in ScriptGod. Enter the TOTP code separately when prompted. Login forms can change, so the first real account run remains necessary.
 
 This tool does not retrieve the purchase library, request a playback manifest, request a DRM license, or prove that the Android-reference session can obtain an Apple FairPlay playback context.
 
@@ -85,4 +85,8 @@ Run the bounded offline checks:
 python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v
 ```
 
-Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. They make no network calls. They do not replace a real Amazon login, and no live account login was performed while preparing this tool.
+Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. They make no network calls.
+
+### First user-run observation, 2026-12-01
+
+The user reported `signin http=200`, `login_form http=200`, then `amazon_login_error`. No registration call was reached. The original implementation discarded the actual error text, so the specific Amazon response is unknown. A local reproduction then identified that hidden error placeholders could take precedence over a valid TOTP form. The parser and diagnostic correction addresses that concrete defect; whether it caused the user's particular result remains unverified until rerun.
