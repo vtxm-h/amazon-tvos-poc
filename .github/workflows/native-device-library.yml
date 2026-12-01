@@ -45,6 +45,6 @@ jobs:
           DEVICE_ID=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for k,vs in d["devices"].items() if "tvOS" in k for v in vs if v["isAvailable"]))')
           xcodebuild -project FairPlayPOC.xcodeproj -scheme FairPlayPOC \
             -destination "platform=tvOS Simulator,id=$DEVICE_ID" \
-            -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
             -only-testing:FairPlayPOCUITests/LibraryUITests/testAmazonAccountOffersNativeCredentialForm \
             -only-testing:FairPlayPOCUITests/LibraryUITests/testMovieGridRestoresFocusAfterBack test

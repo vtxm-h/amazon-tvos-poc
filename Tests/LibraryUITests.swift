@@ -94,7 +94,7 @@ final class LibraryUITests: XCTestCase {
         remote.press(.select)
         let status = app.staticTexts["amazon-account-status"]
         XCTAssertTrue(status.waitForExistence(timeout: 5))
-        XCTAssertTrue(status.label.contains("Du bist abgemeldet"))
+        XCTAssertTrue(status.label.contains("Du bist abgemeldet"), "Unexpected account status: \(status.label)")
         XCTAssertTrue(app.descendants(matching: .any)["amazon-email"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["amazon-password"].firstMatch.exists)
         let signIn = app.buttons["amazon-sign-in"]
