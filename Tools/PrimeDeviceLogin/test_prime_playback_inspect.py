@@ -1,0 +1,370 @@
+"""Offline resource/schema/HLS checks. No request reaches Amazon or a CDN."""
+import contextlib
+import io
+import json
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+
+import prime_device_login as login
+import prime_playback_inspect as probe
+
+
+TITLE = "From Dusk Till Dawn [dt./OV]"
+CATALOG_ID = "fixture+catalog/id=="
+MASTER_URL = "https://fixture.cloudfront.net/video/master.m3u8?signature=private-master"
+VARIANT_URL = "https://fixture.cloudfront.net/video/variant,name.m3u8?signature=private-variant"
+KEY_URI = "skd://private-key,opaque-iv"
+
+
+def session():
+    return login.DeviceSession(
+        "private-access-token", "private-refresh-token", "c" * 32,
+        3600, int(time.time()) + 3600, signin_domain="amazon.de",
+        marketplace=login.MARKETPLACE_DE,
+    )
+
+
+def item(identifier=CATALOG_ID, title=TITLE, kind="MOVIE"):
+    return login.library_item({"catalogId": identifier, "title": title, "contentType": kind})
+
+
+def library(*items):
+    return {"marketplace": login.MARKETPLACE_DE, "items": list(items)}
+
+
+def resource_body(url=MASTER_URL):
+    return {"playbackUrls": {"defaultUrlSetId": "private-default-set-id", "urlSets": {
+        "private-default-set-id": {"urls": {"manifest": {"url": url}}},
+    }}}
+
+
+class ScriptedAPI:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def request(self, stage, method, url, headers=None, data=None):
+        self.requests.append((stage, method, url, dict(headers or {}), data))
+        if not self.responses:
+            raise AssertionError("Unexpected API request, including a license request")
+        status, body = self.responses.pop(0)
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        return login.Response(status, {"Content-Type": "application/json"}, body, url)
+
+
+class ScriptedMedia:
+    def __init__(self, responses):
+        self.responses = dict(responses)
+        self.requests = []
+
+    def get(self, url):
+        self.requests.append(url)
+        if url not in self.responses:
+            raise AssertionError("Unexpected media, key or segment request")
+        status, body = self.responses[url]
+        if isinstance(body, str):
+            body = body.encode()
+        return login.Response(status, {"Content-Type": "application/vnd.apple.mpegurl"}, body, url)
+
+
+class OpenResponse(io.BytesIO):
+    def __init__(self, code, body, url, headers=None):
+        super().__init__(body)
+        self.code = self.status = code
+        self.url = url
+        self.headers = headers or {}
+
+    def geturl(self):
+        return self.url
+
+
+class ScriptedOpener:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def open(self, request, timeout=None):
+        self.requests.append(request)
+        if not self.responses:
+            raise AssertionError("Unexpected redirected media request")
+        status, headers, body = self.responses.pop(0)
+        if isinstance(body, str):
+            body = body.encode()
+        if status >= 300:
+            raise HTTPError(request.full_url, status, "synthetic status", headers, io.BytesIO(body))
+        return OpenResponse(status, body, request.full_url, headers)
+
+
+class PrimePlaybackInspectChecks(unittest.TestCase):
+    def test_exact_title_selects_the_edition_and_deduplicates_same_identifier(self):
+        selected = item()
+        document = library(item("other", "From Dusk Till Dawn"), selected, dict(selected))
+        self.assertEqual(probe.select_title(document, TITLE)["id"], CATALOG_ID)
+        self.assertEqual(probe.select_title(document, "  From   Dusk Till Dawn [dt./OV]  ")["id"], CATALOG_ID)
+        for missing in ("Dusk Till Dawn", TITLE.lower(), TITLE + " Uncut"):
+            with self.subTest(title=missing), self.assertRaises(login.FlowError) as raised:
+                probe.select_title(document, missing)
+            self.assertEqual(raised.exception.reason, "title_not_found")
+
+    def test_identical_titles_with_distinct_identifiers_are_ambiguous(self):
+        with self.assertRaises(login.FlowError) as raised:
+            probe.select_title(library(item(), item("fixture-other-edition")), TITLE)
+        self.assertEqual(raised.exception.stage, "playback_selection")
+        self.assertEqual(raised.exception.reason, "ambiguous_title")
+
+    def test_resource_request_matches_current_swift_profile_and_registered_identity(self):
+        active = session()
+        expected = {
+            "asin": CATALOG_ID, "deviceTypeID": login.DEVICE_TYPE,
+            "firmware": "1", "deviceID": active.device_id, "marketplaceID": login.MARKETPLACE_DE,
+            "format": "json", "version": "2", "gascEnabled": "true",
+            "resourceUsage": "ImmediateConsumption", "consumptionType": "Streaming",
+            "deviceDrmOverride": "FAIRPLAY", "deviceStreamingTechnologyOverride": "HLS",
+            "deviceProtocolOverride": "Https", "deviceBitrateAdaptationsOverride": "CVBR,CBR",
+            "audioTrackId": "all", "languageFeature": "MLFv2",
+            "desiredResources": "PlaybackUrls,SubtitleUrls,ForcedNarratives,TransitionTimecodes,TrickplayUrls",
+            "supportedDRMKeyScheme": "DUAL_KEY", "deviceVideoCodecOverride": "H264",
+            "deviceHdrFormatsOverride": "None", "deviceVideoQualityOverride": "HD",
+        }
+        for material in ("Feature", "Trailer"):
+            with self.subTest(material=material):
+                url, headers, body = probe.build_resource_request(active, item(), material)
+                parsed = urlsplit(url)
+                self.assertEqual((parsed.scheme, parsed.hostname, parsed.path),
+                                 ("https", "atv-ps-eu.amazon.de", "/cdp/catalog/GetPlaybackResources"))
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                self.assertEqual(query, {key: [value] for key, value in
+                                        dict(expected, videoMaterialType=material).items()})
+                normalized = {key.lower(): value for key, value in headers.items()}
+                self.assertEqual(normalized["authorization"], "Bearer " + active.access_token)
+                self.assertEqual(normalized["content-type"], "application/x-www-form-urlencoded")
+                self.assertEqual(body, b"")
+                self.assertNotIn("cookie", normalized)
+                self.assertNotIn(active.refresh_token, url + str(headers))
+                self.assertNotIn("License", query["desiredResources"][0])
+
+    def test_schema_includes_heterogeneous_array_fields_without_source_values(self):
+        active = session()
+        secret_key = "private-dynamic-url-set-id"
+        document = {
+            "resources": [
+                {"url": MASTER_URL},
+                {"fairPlayCertificate": "private-certificate-bytes"},
+                {"license": {"challenge": "private-spc-bytes", "count": 42731}},
+            ],
+            "playbackUrls": {"urlSets": {secret_key: {"keyId": KEY_URI}}},
+            "sessionHandoffToken": "private-handoff-token",
+            active.access_token: {"value": active.refresh_token},
+        }
+        shape = probe.resource_shape(document, secrets=(active.access_token, active.refresh_token, active.device_id))
+        paths = {entry["path"] for entry in shape["schema"]}
+        self.assertIn("$.resources[].url", paths)
+        self.assertIn("$.resources[].fairPlayCertificate", paths)
+        self.assertIn("$.resources[].license.challenge", paths)
+        self.assertIn("$.resources[].license.count", paths)
+        serialized = json.dumps(shape)
+        for private in (MASTER_URL, KEY_URI, secret_key, active.access_token, active.refresh_token,
+                        "private-certificate-bytes", "private-spc-bytes", "private-handoff-token", "42731"):
+            self.assertNotIn(private, serialized)
+        self.assertFalse(shape["truncated"])
+
+    def test_manifest_selection_preserves_the_explicit_default_and_private_url_only_internally(self):
+        document = resource_body()
+        document["playbackUrls"]["urlSets"]["unselected"] = {
+            "urls": {"manifest": {"url": "https://fixture.cloudfront.net/unselected.m3u8"}},
+        }
+        url, path = probe.select_manifest(document)
+        self.assertEqual(url, MASTER_URL)
+        self.assertIsInstance(path, str)
+        self.assertNotIn("private-master", path)
+        self.assertNotIn("private-default-set-id", path)
+
+    def test_hls_quoted_comma_and_skd_are_parsed_without_disclosing_the_key_uri(self):
+        text = f'''#EXTM3U
+#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="{KEY_URI}",KEYFORMAT="com.apple.streamingkeydelivery",KEYFORMATVERSIONS="1"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",URI="audio,main.m3u8?token=private-audio",NAME="Deutsch"
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="audio"
+variant,name.m3u8?signature=private-variant
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,CODECS="avc1.640028,mp4a.40.2"
+second.m3u8?token=private-second
+'''
+        summary, variant = probe.parse_hls(text.encode(), MASTER_URL)
+        self.assertTrue(summary["valid_hls"])
+        self.assertEqual(summary["playlist_type"], "master")
+        self.assertEqual(summary["variant_count"], 2)
+        self.assertEqual(variant, VARIANT_URL)
+        self.assertTrue(summary["skd_present"])
+        self.assertEqual(len(summary["keys"]), 1)
+        self.assertEqual(summary["keys"][0]["method"], "SAMPLE-AES")
+        self.assertEqual(summary["keys"][0]["keyformat"], "com.apple.streamingkeydelivery")
+        self.assertEqual(summary["keys"][0]["uri_scheme"], "skd")
+        self.assertEqual(summary["keys"][0]["uri_length"], len(KEY_URI))
+        serialized = json.dumps(summary)
+        for private in (KEY_URI, "private-key", "private-audio", "private-variant", "private-second", "https://"):
+            self.assertNotIn(private, serialized)
+
+    def test_only_master_and_first_variant_are_read_without_keys_segments_or_licenses(self):
+        master = f'''#EXTM3U
+#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="{KEY_URI}",KEYFORMAT="com.apple.streamingkeydelivery"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",URI="audio.m3u8?secret=private-audio"
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,CODECS="avc1.4d401f,mp4a.40.2"
+variant,name.m3u8?signature=private-variant
+#EXT-X-STREAM-INF:BANDWIDTH=5000000
+second.m3u8?secret=private-second
+'''
+        variant = '''#EXTM3U
+#EXT-X-TARGETDURATION:6
+#EXT-X-KEY:METHOD=AES-128,URI="https://keys.example.test/key?token=private-content-key"
+#EXT-X-MAP:URI="init.mp4?token=private-init"
+#EXTINF:5.5,
+segment01.ts?token=private-segment
+#EXTINF:5.5,
+https://segments.example.test/segment02.ts?token=private-segment2
+#EXT-X-ENDLIST
+'''
+        body = resource_body()
+        body["sessionization"] = {"sessionHandoffToken": "private-handoff"}
+        api = ScriptedAPI([(200, body)])
+        media = ScriptedMedia({MASTER_URL: (200, master), VARIANT_URL: (200, variant)})
+        active = session()
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output):
+            path = Path(folder) / "session.json"
+            login.save_session(path, active)
+            result = probe.inspect_material(api, media, active, path, item(), "Feature")
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(api.requests[0][1], "POST")
+        self.assertEqual(urlsplit(api.requests[0][2]).path, "/cdp/catalog/GetPlaybackResources")
+        self.assertEqual(media.requests, [MASTER_URL, VARIANT_URL])
+        self.assertEqual(result["result"], "metadata_read")
+        self.assertEqual(result["material"], "Feature")
+        self.assertEqual(result["requested_profile"], "apple_hls_experiment")
+        self.assertEqual(result["resources"]["http_status"], 200)
+        self.assertEqual(result["hls"]["sample_scope"], "root_and_one_variant")
+        self.assertTrue(result["hls"]["root"]["skd_present"])
+        self.assertEqual(result["hls"]["root"]["variant_count"], 2)
+        self.assertEqual(result["hls"]["variant"]["segment_count"], 2)
+        serialized = json.dumps(result) + output.getvalue()
+        for private in (MASTER_URL, VARIANT_URL, KEY_URI, active.access_token, active.refresh_token,
+                        active.device_id, CATALOG_ID, "private-handoff", "private-content-key",
+                        "private-audio", "private-second", "private-init", "private-segment", "private-default-set-id"):
+            self.assertNotIn(private, serialized)
+
+    def test_media_redirects_keep_signed_urls_but_never_carry_account_headers_or_cookies(self):
+        redirected = "https://second.cloudfront.net/master.m3u8?signature=private-redirect"
+        opener = ScriptedOpener([
+            (302, {"Location": redirected, "Set-Cookie": "private-cookie=value"}, b""),
+            (200, {}, b"#EXTM3U\n#EXT-X-ENDLIST\n"),
+        ])
+        response = probe.MediaTransport(opener=opener).get(MASTER_URL)
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.url, redirected)
+        self.assertEqual([request.full_url for request in opener.requests], [MASTER_URL, redirected])
+        for request in opener.requests:
+            self.assertEqual(request.get_method(), "GET")
+            self.assertIsNone(request.data)
+            names = {name.lower() for name, _ in request.header_items()}
+            self.assertNotIn("authorization", names)
+            self.assertNotIn("cookie", names)
+            self.assertNotIn("proxy-authorization", names)
+
+    def test_returned_dash_is_reported_as_dash_despite_the_requested_hls_profile(self):
+        dash_url = "https://fixture.cloudfront.net/video/manifest.mpd?signature=private-dash"
+        api = ScriptedAPI([(200, resource_body(dash_url))])
+        media = ScriptedMedia({})
+        active = session()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "session.json"
+            login.save_session(path, active)
+            result = probe.inspect_material(api, media, active, path, item(), "Trailer")
+        requested = parse_qs(urlsplit(api.requests[0][2]).query)
+        self.assertEqual(requested["deviceStreamingTechnologyOverride"], ["HLS"])
+        self.assertEqual(requested["videoMaterialType"], ["Trailer"])
+        self.assertEqual(result["requested_profile"], "apple_hls_experiment")
+        self.assertEqual(result["resources"]["manifest_format"], "dash")
+        self.assertEqual(result["result"], "non_hls_manifest")
+        self.assertIsNone(result["hls"]["root"])
+        self.assertIsNone(result["hls"]["variant"])
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(media.requests, [])
+        self.assertNotIn(dash_url, json.dumps(result))
+        self.assertNotIn("private-dash", json.dumps(result))
+
+    def test_media_rejects_untrusted_destinations_before_sending_any_request(self):
+        destinations = (
+            "https://fixture.cloudfront.net.evil.example/master.m3u8",
+            "https://127.0.0.1/master.m3u8",
+            "http://fixture.cloudfront.net/master.m3u8",
+            "https://private:secret@fixture.cloudfront.net/master.m3u8",
+            "https://fixture.cloudfront.net:444/master.m3u8",
+            "https://fixture.cloudfront.net/master.m3u8#private-fragment",
+        )
+        for destination in destinations:
+            with self.subTest(destination=destination):
+                opener = ScriptedOpener([])
+                with self.assertRaises(login.FlowError) as raised:
+                    probe.MediaTransport(opener=opener).get(destination)
+                self.assertEqual(raised.exception.reason, "unexpected_media_destination")
+                self.assertEqual(opener.requests, [])
+
+    def test_media_redirect_cannot_escape_the_allowlist_or_loop(self):
+        opener = ScriptedOpener([(302, {"Location": "https://evil.example/private-token"}, b"")])
+        with self.assertRaises(login.FlowError) as raised:
+            probe.MediaTransport(opener=opener).get(MASTER_URL)
+        self.assertEqual(raised.exception.reason, "unexpected_media_destination")
+        self.assertEqual(len(opener.requests), 1)
+
+        opener = ScriptedOpener([(302, {"Location": MASTER_URL}, b"")] * 3)
+        with self.assertRaises(login.FlowError) as raised:
+            probe.MediaTransport(opener=opener).get(MASTER_URL)
+        self.assertEqual(raised.exception.reason, "redirect_limit")
+        self.assertEqual(len(opener.requests), 3)
+
+    def test_http_400_writes_a_sanitized_schema_report_without_media_or_license_requests(self):
+        active = session()
+        api = ScriptedAPI([
+            (200, {"territoryConfig": {"avMarketplace": login.MARKETPLACE_DE}}),
+            (400, {"error": {"errorCode": "private-rejection-code", "message": "private-api-message"},
+                   "resources": [{"license": "private-license-value"}, {"certificate": "private-cert-value"}]}),
+        ])
+        media = ScriptedMedia({})
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "session.json"
+            library_path = Path(folder) / "library.json"
+            report_path = Path(folder) / "inspection.json"
+            login.save_session(session_path, active)
+            library_path.write_text(json.dumps(library(item())), encoding="utf-8")
+            with patch.object(probe.login, "Transport", return_value=api), \
+                    patch.object(probe, "MediaTransport", return_value=media), \
+                    contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                exit_code = probe.main(["--title", TITLE, "--material", "Feature",
+                                        "--session", str(session_path), "--library", str(library_path),
+                                        "--output", str(report_path)])
+            self.assertEqual(exit_code, 0)
+            self.assertTrue(report_path.is_file())
+            saved = json.loads(report_path.read_text(encoding="utf-8"))
+            serialized = json.dumps(saved)
+        self.assertIn('"http_status": 400', serialized)
+        self.assertIn("resource_http_error", serialized)
+        self.assertIn("$.error.errorCode", serialized)
+        self.assertIn("$.resources[].license", serialized)
+        self.assertIn("$.resources[].certificate", serialized)
+        self.assertIn("diagnostic_read_completed", output.getvalue())
+        self.assertEqual(len(api.requests), 2)
+        self.assertEqual(media.requests, [])
+        for private in (active.access_token, active.refresh_token, active.device_id, CATALOG_ID,
+                        "private-rejection-code", "private-api-message", "private-license-value", "private-cert-value"):
+            self.assertNotIn(private, serialized + output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

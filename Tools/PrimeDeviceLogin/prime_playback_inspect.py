@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""Read playback response/playlist metadata using an existing Mac device session.
+
+Python 3.9+, standard library only. No login, license, segment or key download.
+Raw resource replies, playlist URLs and opaque key identifiers stay in memory.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import prime_device_login as login
+
+
+RESOURCE_URL = "https://atv-ps-eu.amazon.de/cdp/catalog/GetPlaybackResources"
+REPORT_SCOPE = "prime_playback_metadata_diagnostic"
+MAX_MEDIA_BYTES = 2 * 1024 * 1024
+MEDIA_DOMAINS = (
+    "pv-cdn.net", "akamaized.net", "akamaihd.net", "fastly-edge.com",
+    "aiv-cdn.net", "cloudfront.net", "amazonvideo.com",
+)
+
+
+def _title(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 2048:
+        raise login.FlowError("playback_selection", "invalid_title")
+    return " ".join(unicodedata.normalize("NFC", value).split())
+
+
+def _valid_id(value):
+    try:
+        return (isinstance(value, str) and bool(value) and len(value.encode("utf-8")) <= 2048
+                and not any(unicodedata.category(char) == "Cc" for char in value))
+    except UnicodeError:
+        return False
+
+
+def select_title(document, title):
+    """Select one exact normalized movie title; never guess between editions."""
+    wanted = _title(title)
+    if (not isinstance(document, dict) or document.get("marketplace") != login.MARKETPLACE_DE
+            or not isinstance(document.get("items"), list)):
+        raise login.FlowError("playback_selection", "invalid_library")
+    matches = {}
+    for item in document["items"]:
+        if not isinstance(item, dict) or not isinstance(item.get("title"), str):
+            continue
+        try:
+            candidate_title = _title(item["title"])
+        except login.FlowError:
+            continue
+        if candidate_title != wanted:
+            continue
+        if (not _valid_id(item.get("id"))
+                or str(item.get("contentType", "")).upper() not in {"MOVIE", "FEATURE"}):
+            raise login.FlowError("playback_selection", "invalid_matching_item")
+        matches.setdefault(item["id"], item)
+    if len(matches) > 1:
+        raise login.FlowError("playback_selection", "ambiguous_title")
+    if not matches:
+        raise login.FlowError("playback_selection", "title_not_found")
+    return dict(next(iter(matches.values())))
+
+
+def build_resource_request(session, item, material):
+    """Same HLS/FAIRPLAY experiment and resources as PrimeDevicePlayback.swift."""
+    if (material not in {"Feature", "Trailer"} or not _valid_id(item.get("id"))
+            or str(item.get("contentType", "")).upper() not in {"MOVIE", "FEATURE"}
+            or session.marketplace != login.MARKETPLACE_DE
+            or not re.fullmatch(r"[a-f0-9]{32}", session.device_id)):
+        raise login.FlowError("playback_resources", "invalid_selection")
+    fields = {
+        "asin": item["id"], "deviceTypeID": login.DEVICE_TYPE,
+        "firmware": "1", "deviceID": session.device_id, "marketplaceID": login.MARKETPLACE_DE,
+        "format": "json", "version": "2", "gascEnabled": "true",
+        "resourceUsage": "ImmediateConsumption", "consumptionType": "Streaming",
+        "deviceDrmOverride": "FAIRPLAY", "deviceStreamingTechnologyOverride": "HLS",
+        "deviceProtocolOverride": "Https", "deviceBitrateAdaptationsOverride": "CVBR,CBR",
+        "audioTrackId": "all", "languageFeature": "MLFv2", "videoMaterialType": material,
+        "desiredResources": "PlaybackUrls,SubtitleUrls,ForcedNarratives,TransitionTimecodes,TrickplayUrls",
+        "supportedDRMKeyScheme": "DUAL_KEY", "deviceVideoCodecOverride": "H264",
+        "deviceHdrFormatsOverride": "None", "deviceVideoQualityOverride": "HD",
+    }
+    headers = {
+        **login.BASE_HEADERS, "Content-Type": "application/x-www-form-urlencoded",
+        "Authorization": "Bearer " + session.access_token,
+    }
+    return RESOURCE_URL + "?" + urllib.parse.urlencode(sorted(fields.items())), headers, b""
+
+
+def resource_shape(document, secrets=()):
+    """Inventory every heterogeneous shape without exporting scalar values."""
+    private = {variant for value in secrets if isinstance(value, str) and value
+               for variant in (value, urllib.parse.quote(value, safe=""),
+                               urllib.parse.quote_plus(value, safe=""))}
+    schema, seen = [], set()
+    result = {"schema": schema, "truncated": False, "redacted_keys": 0}
+    visited = 0
+
+    def visit(value, path, depth):
+        nonlocal visited
+        visited += 1
+        if visited > 50000 or depth > 32 or len(schema) >= 20000:
+            result["truncated"] = True
+            return
+        if isinstance(value, dict):
+            kind, length = "object", len(value)
+        elif isinstance(value, list):
+            kind, length = "array", len(value)
+        elif isinstance(value, str):
+            kind, length = "string", len(value)
+        elif value is None:
+            kind, length = "null", None
+        elif isinstance(value, bool):
+            kind, length = "boolean", None
+        elif isinstance(value, (int, float)):
+            kind, length = "number", None
+        else:
+            kind, length = "other", None
+        identity = (path, kind, length)
+        if identity not in seen:
+            seen.add(identity)
+            entry = {"path": path, "type": kind}
+            if length is not None:
+                entry["length"] = length
+            schema.append(entry)
+        if isinstance(value, dict):
+            dynamic = path.endswith(".urlSets")
+            for key, child in value.items():
+                safe = (isinstance(key, str) and
+                        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,80}", key) and
+                        not re.fullmatch(r"[a-fA-F0-9]{16,}", key) and
+                        not any(secret in key for secret in private))
+                if dynamic or not safe:
+                    name = "{entry}"
+                    result["redacted_keys"] += 1
+                else:
+                    name = key
+                visit(child, path + "." + name, depth + 1)
+                if visited > 50000 or len(schema) >= 20000:
+                    result["truncated"] = True
+                    break
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, path + "[]", depth + 1)
+                if visited > 50000 or len(schema) >= 20000:
+                    result["truncated"] = True
+                    break
+
+    visit(document, "$", 0)
+    return result
+
+
+def _https_url(value):
+    try:
+        parts = urllib.parse.urlsplit(value)
+        return (isinstance(value, str) and len(value) <= 16384 and parts.scheme == "https"
+                and bool(parts.hostname) and parts.username is None and parts.password is None
+                and parts.port in (None, 443) and not parts.fragment
+                and not any(ord(char) < 33 for char in value))
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def select_manifest(document):
+    """Read only known PRS manifest shapes; keep the chosen address in memory."""
+    if not isinstance(document, dict):
+        return None, None
+    playback = document.get("playbackUrls")
+    if isinstance(playback, dict) and isinstance(playback.get("urlSets"), dict):
+        sets = playback["urlSets"]
+        default = playback.get("defaultUrlSetId")
+        selected = sets.get(default) if isinstance(default, str) else (
+            next(iter(sets.values())) if len(sets) == 1 else None)
+        if isinstance(selected, dict):
+            urls = selected.get("urls")
+            manifest = urls.get("manifest") if isinstance(urls, dict) else None
+            url = manifest.get("url") if isinstance(manifest, dict) else None
+            if _https_url(url):
+                return url, "playbackUrls.urlSets.{entry}.urls.manifest.url"
+    legacy = document.get("audioVideoUrls")
+    if isinstance(legacy, dict):
+        sets = legacy.get("avCdnUrlSets")
+        if isinstance(sets, list) and sets and isinstance(sets[0], dict):
+            urls = sets[0].get("avUrlInfoList")
+            if isinstance(urls, list) and urls and isinstance(urls[0], dict):
+                url = urls[0].get("url")
+                if _https_url(url):
+                    return url, "audioVideoUrls.avCdnUrlSets[0].avUrlInfoList[0].url"
+    vod = document.get("vodPlaybackUrls")
+    result = vod.get("result") if isinstance(vod, dict) else None
+    playback = result.get("playbackUrls") if isinstance(result, dict) else None
+    if isinstance(playback, dict) and isinstance(playback.get("urlSets"), list):
+        sets = playback["urlSets"]
+        default = playback.get("defaultUrlSetId")
+        candidates = ([item for item in sets if isinstance(item, dict) and item.get("urlSetId") == default]
+                      if isinstance(default, str) else sets)
+        if len(candidates) == 1 and isinstance(candidates[0], dict):
+            url = candidates[0].get("url")
+            if _https_url(url):
+                return url, "vodPlaybackUrls.result.playbackUrls.urlSets[].url"
+    return None, None
+
+
+def _attributes(text):
+    return {match.group(1): match.group(2) if match.group(2) is not None else match.group(3).strip()
+            for match in re.finditer(r'(?:^|,)\s*([A-Z0-9-]+)=(?:"([^"]*)"|([^,]*))', text)}
+
+
+def _variant_metadata(attributes):
+    result = {}
+    bandwidth = attributes.get("BANDWIDTH", "")
+    if re.fullmatch(r"[0-9]{1,12}", bandwidth):
+        result["bandwidth"] = int(bandwidth)
+    resolution = attributes.get("RESOLUTION", "")
+    if re.fullmatch(r"[0-9]{1,5}x[0-9]{1,5}", resolution):
+        result["resolution"] = resolution
+    if "CODECS" in attributes:
+        result["codecs"] = [
+            codec if re.fullmatch(r"(?:avc1|avc3|hvc1|hev1|mp4a|ac-3|ec-3|av01|vp09)(?:\.[A-Za-z0-9.]+)?", codec)
+            else "other" for codec in attributes["CODECS"].split(",")[:16]
+            for codec in [codec.strip()]
+        ]
+    return result
+
+
+def parse_hls(body, base_url):
+    """Read tags only. Never return an opaque key/segment URI in the summary."""
+    if isinstance(body, bytes):
+        try:
+            text = body.decode("utf-8-sig")
+        except UnicodeError:
+            raise login.FlowError("hls", "invalid_playlist") from None
+    elif isinstance(body, str):
+        text = body.lstrip("\ufeff")
+    else:
+        raise login.FlowError("hls", "invalid_playlist")
+    if len(text.encode("utf-8")) > MAX_MEDIA_BYTES:
+        raise login.FlowError("hls", "playlist_too_large")
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "#EXTM3U":
+        raise login.FlowError("hls", "invalid_playlist")
+    known_tags = {
+        "EXTM3U", "EXTINF", "EXT-X-BYTERANGE", "EXT-X-DISCONTINUITY", "EXT-X-KEY",
+        "EXT-X-MAP", "EXT-X-PROGRAM-DATE-TIME", "EXT-X-DATERANGE", "EXT-X-TARGETDURATION",
+        "EXT-X-MEDIA-SEQUENCE", "EXT-X-DISCONTINUITY-SEQUENCE", "EXT-X-ENDLIST",
+        "EXT-X-PLAYLIST-TYPE", "EXT-X-I-FRAMES-ONLY", "EXT-X-MEDIA", "EXT-X-STREAM-INF",
+        "EXT-X-I-FRAME-STREAM-INF", "EXT-X-SESSION-DATA", "EXT-X-SESSION-KEY",
+        "EXT-X-INDEPENDENT-SEGMENTS", "EXT-X-START", "EXT-X-DEFINE", "EXT-X-VERSION",
+        "EXT-X-PART", "EXT-X-PART-INF", "EXT-X-SERVER-CONTROL", "EXT-X-PRELOAD-HINT",
+        "EXT-X-RENDITION-REPORT", "EXT-X-SKIP", "EXT-X-CONTENT-STEERING",
+    }
+    summary = {
+        "valid_hls": True, "playlist_type": "unknown", "tags": {}, "variant_count": 0,
+        "keys": [], "skd_present": False, "segment_count": 0,
+        "duration_seconds": 0.0, "endlist": False,
+    }
+    pending = None
+    first_variant = None
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        if not line.startswith("#"):
+            if pending is not None:
+                try:
+                    url = urllib.parse.urljoin(base_url, line)
+                except ValueError:
+                    raise login.FlowError("hls", "invalid_variant_uri") from None
+                summary["variant_count"] += 1
+                if first_variant is None:
+                    first_variant = url
+                    summary["selected_variant"] = _variant_metadata(pending)
+                pending = None
+            continue
+        tag, _, value = line[1:].partition(":")
+        name = tag if tag in known_tags else "OTHER"
+        summary["tags"][name] = summary["tags"].get(name, 0) + 1
+        if tag in {"EXT-X-KEY", "EXT-X-SESSION-KEY"}:
+            attrs = _attributes(value)
+            uri = attrs.get("URI", "")
+            scheme = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", uri)
+            scheme = scheme.group(1).lower() if scheme else "none"
+            scheme = scheme if scheme in {"skd", "https", "http", "data", "none"} else "other"
+            method = attrs.get("METHOD")
+            keyformat = attrs.get("KEYFORMAT")
+            versions = attrs.get("KEYFORMATVERSIONS")
+            summary["keys"].append({
+                "tag": tag,
+                "method": method if method in {"NONE", "AES-128", "SAMPLE-AES", "SAMPLE-AES-CTR"} else "other" if method else None,
+                "keyformat": keyformat if keyformat in {"com.apple.streamingkeydelivery", "identity"} else "other" if keyformat else None,
+                "keyformat_versions": versions if versions and re.fullmatch(r"[0-9]{1,3}(?:/[0-9]{1,3}){0,7}", versions) else "other" if versions else None,
+                "uri_scheme": scheme, "uri_length": len(uri.encode("utf-8")),
+            })
+            summary["skd_present"] |= scheme == "skd"
+        elif tag == "EXT-X-STREAM-INF":
+            pending = _attributes(value)
+        elif tag == "EXTINF":
+            summary["segment_count"] += 1
+            try:
+                duration = float(value.split(",", 1)[0])
+                if (math.isfinite(duration) and duration >= 0
+                        and math.isfinite(summary["duration_seconds"] + duration)):
+                    summary["duration_seconds"] += duration
+            except ValueError:
+                pass
+        elif tag == "EXT-X-ENDLIST":
+            summary["endlist"] = True
+    summary["duration_seconds"] = round(summary["duration_seconds"], 6)
+    if summary["variant_count"]:
+        summary["playlist_type"] = "master"
+    elif summary["segment_count"] or "EXT-X-TARGETDURATION" in summary["tags"]:
+        summary["playlist_type"] = "media"
+    return summary, first_variant
+
+
+def _media_url(url):
+    if not _https_url(url):
+        raise login.FlowError("hls", "unexpected_media_destination")
+    host = urllib.parse.urlsplit(url).hostname.lower()
+    if not any(host == domain or host.endswith("." + domain) for domain in MEDIA_DOMAINS):
+        raise login.FlowError("hls", "unexpected_media_destination")
+    return url
+
+
+class MediaTransport:
+    """Independent metadata transport: no CookieJar, Authorization or key fetch."""
+    def __init__(self, opener=None):
+        self.opener = opener if opener is not None else urllib.request.build_opener(login.NoRedirect())
+
+    def get(self, url):
+        current = _media_url(url)
+        for redirect in range(3):
+            request = urllib.request.Request(current, method="GET", headers={
+                "User-Agent": login.USER_AGENT,
+                "Accept": "application/vnd.apple.mpegurl,application/x-mpegURL,text/plain",
+            })
+            try:
+                try:
+                    response = self.opener.open(request, timeout=30)
+                except urllib.error.HTTPError as error:
+                    response = error
+                with response:
+                    status = response.code
+                    headers = dict(response.headers.items())
+                    if status in {301, 302, 303, 307, 308}:
+                        if redirect == 2:
+                            raise login.FlowError("hls", "redirect_limit")
+                        location = next((value for key, value in headers.items() if key.lower() == "location"), None)
+                        if not isinstance(location, str):
+                            raise login.FlowError("hls", "missing_redirect_destination")
+                        current = _media_url(urllib.parse.urljoin(current, location))
+                        continue
+                    data = response.read(MAX_MEDIA_BYTES + 1)
+                    if len(data) > MAX_MEDIA_BYTES:
+                        raise login.FlowError("hls", "playlist_too_large")
+                    login.report("hls_metadata", http=status)
+                    return login.Response(status, headers, data, current)
+            except (urllib.error.URLError, OSError, ValueError):
+                raise login.FlowError("hls", "transport_failed") from None
+        raise login.FlowError("hls", "redirect_limit")
+
+
+def inspect_material(api, media, session, session_path, item, material):
+    report = {
+        "material": material, "requested_profile": "apple_hls_experiment",
+        "resources": {"http_status": None, "attempt_http_statuses": [], "schema": [],
+                      "schema_truncated": False, "manifest_source_path": None},
+        "hls": {"sample_scope": "root_and_one_variant", "root": None, "variant": None},
+    }
+    private = [session.access_token, session.refresh_token, session.device_id]
+    try:
+        for attempt in range(2):
+            url, headers, body = build_resource_request(session, item, material)
+            response = api.request("playback_resources", "POST", url, headers, body)
+            report["resources"]["http_status"] = response.status
+            report["resources"]["attempt_http_statuses"].append(response.status)
+            if response.status != 401 or attempt == 1:
+                break
+            login.refresh_session(api, session)
+            login.save_session(session_path, session)
+            private.extend([session.access_token, session.refresh_token])
+        try:
+            document = json.loads(response.body)
+        except (ValueError, UnicodeError, RecursionError):
+            report["result"] = "resource_invalid_json" if 200 <= response.status < 300 else "resource_http_error"
+            return report
+        shape = resource_shape(document, private)
+        report["resources"].update(schema=shape["schema"], schema_truncated=shape["truncated"],
+                                   redacted_keys=shape["redacted_keys"])
+        if not 200 <= response.status < 300:
+            report["result"] = "resource_http_error"
+            return report
+        manifest, path = select_manifest(document)
+        report["resources"]["manifest_source_path"] = path
+        if manifest is None:
+            report["result"] = "manifest_missing"
+            return report
+        extension = urllib.parse.urlsplit(manifest).path.lower().rsplit(".", 1)[-1]
+        report["resources"]["manifest_format"] = "hls" if extension == "m3u8" else "dash" if extension == "mpd" else "other"
+        if extension != "m3u8":
+            report["result"] = "non_hls_manifest"
+            return report
+        response = media.get(manifest)
+        report["hls"]["root"] = {"http_status": response.status}
+        if not 200 <= response.status < 300:
+            raise login.FlowError("hls", "playlist_http_error")
+        summary, variant = parse_hls(response.body, response.url)
+        report["hls"]["root"].update(summary)
+        if variant is not None:
+            response = media.get(variant)
+            report["hls"]["variant"] = {"http_status": response.status}
+            if not 200 <= response.status < 300:
+                raise login.FlowError("hls", "playlist_http_error")
+            summary, _ = parse_hls(response.body, response.url)
+            report["hls"]["variant"].update(summary)
+        report["result"] = "metadata_read"
+    except login.FlowError as error:
+        report["result"] = "hls_error" if error.stage == "hls" else "resource_error"
+        report["reason"] = error.reason
+    return report
+
+
+def _check_output(path, session_path, library_path):
+    if path.is_symlink():
+        raise login.FlowError("playback_report", "output_must_be_regular_file")
+    for protected in (session_path, library_path):
+        if (path.resolve() == protected.resolve() or
+                (path.exists() and protected.exists() and path.samefile(protected))):
+            raise login.FlowError("playback_report", "output_conflicts_with_input")
+    if path.exists():
+        try:
+            if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+                raise ValueError
+            previous = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(previous, dict) or previous.get("scope") != REPORT_SCOPE:
+                raise ValueError
+        except (ValueError, UnicodeError):
+            raise login.FlowError("playback_report", "output_is_not_a_playback_report") from None
+
+
+def _library_selection(api, session, session_path, library_path, title):
+    fresh = False
+    try:
+        if library_path.stat().st_size > 16 * 1024 * 1024:
+            raise login.FlowError("playback_selection", "invalid_library")
+        document = json.loads(library_path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        fresh = True
+    except (ValueError, UnicodeError):
+        raise login.FlowError("playback_selection", "invalid_library") from None
+    if not fresh:
+        try:
+            return select_title(document, title), "existing_library_export"
+        except login.FlowError as error:
+            if error.reason != "title_not_found":
+                raise
+    document = login.read_all_library_pages(api, session, session_path, quiet=True)
+    if document.get("result") != "enumeration_finished":
+        raise login.FlowError("playback_selection", "library_lookup_incomplete")
+    return select_title(document, title), "fresh_library_lookup"
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Bereinigte HLS-/FairPlay-Metadaten mit bestehender Mac-Gerätesitzung lesen.")
+    parser.add_argument("--title", required=True, help="Exakter Filmtitel einschließlich Editionszusatz.")
+    parser.add_argument("--material", choices=("Feature", "Trailer", "both"), default="both")
+    parser.add_argument("--session", type=Path, default=login.default_session_path())
+    parser.add_argument("--library", type=Path, help="Vorhandener library.json-Export neben der Sitzungsdatei.")
+    parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/prime-playback-report.json")
+    args = parser.parse_args(argv)
+    library_path = args.library or args.session.parent / "library.json"
+    try:
+        _title(args.title)
+        _check_output(args.output, args.session, library_path)
+        session = login.load_session(args.session)
+        login.report("session", result="loaded", source="existing_mac_device_registration")
+        api = login.Transport()
+        if session.expires_at <= time.time() + 60:
+            login.refresh_session(api, session)
+            login.save_session(args.session, session)
+        login.read_marketplace(api, session)
+        login.save_session(args.session, session)
+        if session.marketplace != login.MARKETPLACE_DE:
+            raise login.FlowError("playback_selection", "marketplace_not_de")
+        item, source = _library_selection(api, session, args.session, library_path, args.title)
+        document = {
+            "schema_version": 1, "scope": REPORT_SCOPE, "read_only": True,
+            "session_source": "existing_mac_device_registration",
+            "session_note": "separate_registration_from_tvos",
+            "marketplace": session.marketplace, "retrieved_at": int(time.time()),
+            "selection": {"title": _title(item["title"]), "content_type": item["contentType"],
+                          "id_source": item.get("id_source") if item.get("id_source") in
+                          {"catalogId", "compactGti", "titleId", "linkAction.titleId", "id", "asin"} else "unclassified",
+                          "unique_match": True, "library_source": source},
+            "materials": [],
+        }
+        media = MediaTransport()
+        materials = ("Feature", "Trailer") if args.material == "both" else (args.material,)
+        for material in materials:
+            result = inspect_material(api, media, session, args.session, item, material)
+            document["materials"].append(result)
+            login.report("playback_inspect", material=material, result=result["result"],
+                         http=result["resources"]["http_status"])
+        _check_output(args.output, args.session, library_path)
+        login.save_private_json(args.output, document)
+        login.report("playback_inspect", result="diagnostic_read_completed",
+                     path=json.dumps(str(args.output), ensure_ascii=False))
+        return 0
+    except login.FlowError as error:
+        login.report(error.stage, result=error.reason)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        login.report("playback_inspect", result="cancelled")
+        return 130
+    except OSError:
+        login.report("playback_inspect", result="local_io_failed")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

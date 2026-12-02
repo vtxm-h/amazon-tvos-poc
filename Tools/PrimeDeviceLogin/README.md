@@ -156,6 +156,25 @@ This Python helper remains independently usable on the Mac. Its saved session fi
 
 The earlier `4829f03` handoff on `feature/native-amazon-service-client` implemented a separate LWA profile flow and an optional `AuthorizedPrimeVideoSession` provider. That is historical context, not a prerequisite for the working device registration. Device-service tokens are not passed through the LWA `profile:user_id` flow. Native film playback remains a separate integration step.
 
+## Inspect HLS and FairPlay metadata with the existing Mac session
+
+The native Apple TV probe returned HTTP 200 and a `.m3u8` URL for **From Dusk Till Dawn [dt./OV]**. Its three negative FairPlay indicators only describe the known modern response paths it inspected. They do not prove that the legacy response contains no usable fields. [Observed result and complete Mac command](../../docs/evidence/2026-12-02-native-hls-live.md)
+
+Run the new metadata helper alongside `prime_device_login.py`:
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
+  --title 'From Dusk Till Dawn [dt./OV]' \
+  --material both \
+  --output "$HOME/Downloads/prime-playback-report.json"
+```
+
+It reuses the saved Mac device registration, including refresh when needed. This is a separate registration from the native tvOS Keychain session. It selects the exact movie title from `library.json`; only a missing export or missing title triggers one fresh library traversal. Different IDs with the same title remain ambiguous. `--session` and `--library` can select existing input files explicitly.
+
+For `Feature` and `Trailer`, the helper sends the same resource fields as the current Swift HLS/FAIRPLAY experiment. It records HTTP status and JSON field paths, types and lengths, including heterogeneous array structures. It reads the selected HLS playlist and at most its first variant through a separate credential-free CDN transport. The report includes known key methods and formats, URI schemes, durations and segment counts. It contains no account tokens, full stream URLs, opaque key IDs, certificate bytes or complete response bodies. No media segment, key URI or license is requested.
+
+Exit 0 means the diagnostic report was written, including when a resource or playlist returned an HTTP error. It does not mean playback succeeded. The file is created with private permissions; an existing report from this helper may be replaced, but session/library inputs and unrelated files are protected. The helper is standard-library-only and requires Python 3.9 or later. Its twelve offline checks passed; a live Mac execution has not yet been collected.
+
 ## Source and validation
 
 Reference pinned to `ScriptGod1337/amazon-vod-fireos` commit `01d93d5d63a8795814a77299890abb601b7c131a`:
@@ -186,7 +205,7 @@ Run the bounded offline checks:
 python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v
 ```
 
-The current helper has **35 passing offline checks**, including eight visibility-diagnostic cases. The new cases cover complete traversal and multiple editions, initial and category filter labels and selection flags, raw status observations without interpreting action presence, token/cookie/URL and nested-parameter exclusion, ordinary labels and report replacement, partial-result preservation, protected output destinations, existing-session renewal, and explicit capture limits. All responses are synthetic. These checks do not establish which live Amazon field controls purchase visibility.
+The helpers have **47 passing offline checks**: 35 existing login/library checks, including eight visibility-diagnostic cases, plus twelve new playback-metadata checks. The visibility cases cover complete traversal and multiple editions, initial and category filter labels and selection flags, raw status observations without interpreting action presence, token/cookie/URL and nested-parameter exclusion, ordinary labels and report replacement, partial-result preservation, protected output destinations, existing-session renewal, and explicit capture limits. The playback cases cover exact title/edition selection, matching Swift request fields, returned DASH despite requested HLS, heterogeneous response structures, quoted HLS attributes, master plus one variant only, credential-free CDN requests and redirects, and a saved diagnostic report after HTTP 400. All responses are synthetic.
 
 Checks cover the standard PKCE vector; a complete scripted login/MFA/register/refresh path; consistent device identity; hidden-code completion; credential destination restrictions; challenge and server-error handling; session reuse; expiry and protected persistence; and absence of secrets in diagnostic output. Regression cases cover hidden error containers alongside an active TOTP form and a visible OTP error followed by a manually entered new code. Library checks cover the reference request, multiple title groups and identifier types, explicit-empty versus failed/unrecognized responses, and a session-reusing command with a sanitized export. Continuation cases exercise recursively nested server parameters, preservation of a supplied `startIndex`, the conditional model-index/`swiftId` fallback, `pageSize=20`, and exclusion of opaque parameter values from exports. Endpoint-routing cases cover a returned `apiPath` with a page type outside the local fallback table, replay of its query, same-host resolution, and absence of raw path/query values in exported diagnostics. Traversal cases distinguish a missing first-page continuation from a missing model after a server-directed page, and cover short nonempty pages, ambiguous models, repeated IDs, HTTP failure, page limits, parse gaps and preservation of an existing finished export during a partial attempt. These are local scripted checks without Amazon requests; they do not establish live success of the corrected continuation.
 

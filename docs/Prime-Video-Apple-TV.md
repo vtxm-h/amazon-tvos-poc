@@ -6,7 +6,7 @@ Stand 02.12.2026. Projekt `amazon-tvos-poc`. Dokumentiert sind Quellcodeanalysen
 
 **Die native Geräteanmeldung und die Anzeige der echten Kaufbibliothek sind inzwischen am Apple TV bestätigt.** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200; anschließend waren die Cover sichtbar. Der neue Geräteclient hat noch keinen Amazon-Film gestartet. [Nativer Gerätelauf](evidence/2026-12-01-native-device-library-live.md)
 
-**Aktueller Schritt: direkter HLS/FAIRPLAY-Anfrageversuch mit der bestehenden Gerätesitzung.** Der Nutzer bestätigte inzwischen beide erreichbaren Ressourcenprüfungen am Apple TV. Diese vorherige Version forderte DASH/CENC an. Die neuen Aktionen **Apple-Wiedergabe prüfen** und **Apple-Trailer prüfen** messen den offenen Formatübergang; sie starten noch kein Video und lösen keinen Lizenzabruf aus. Die alte funktionierende Playerreferenz ist jetzt mit Prüfsummen gesichert. [HLS-Versuch](evidence/2026-12-02-native-hls-request.md) · [Archivierte Referenz](research/2026-12-02-native-fairplay-reference/README.md)
+**Aktueller Schritt: HLS-Antwort erhalten, konkrete FairPlay-Daten untersuchen.** Das Nutzerfoto zeigt für **From Dusk Till Dawn [dt./OV]** HTTP 200 und eine als HLS erkannte URL aus der nativen Gerätesitzung. Die bekannten modernen Zertifikats-, Schlüssel- und Handoff-Feldpfade wurden nicht gefunden. Der neue Mac-Helfer liest mit der vorhandenen separaten Mac-Sitzung die Ressourcenstruktur und höchstens zwei Playlists je Film-/Traileranfrage. Ein neuer Filmstart oder Lizenzabruf ist damit noch nicht implementiert. [HLS-Beobachtung und Diagnose](evidence/2026-12-02-native-hls-live.md) · [Archivierte Playerreferenz](research/2026-12-02-native-fairplay-reference/README.md)
 
 ## 1. Ziel und Messkriterien
 
@@ -243,3 +243,11 @@ Codecommit `36d40ac2be55ef2385c6db52268f4975b40a3530` ergänzt einen ausdrückli
 Dieser Stand enthält keinen neuen Filmstart und keinen Lizenzrequest. Der Anschluss des Players bleibt abhängig vom konkreten HLS-/FairPlay-Kontext und dessen Lizenzzugriff mit der aktuellen Sitzung. [Requestumfang, Offline-Prüfungen und Anleitung zum Gerätelauf](evidence/2026-12-02-native-hls-request.md)
 
 Der [CI-Lauf zu `36d40ac`](https://github.com/vtxm-h/amazon-tvos-poc/actions/runs/46769609165) bestand mit 107 Swift-Prüfungen, Simulatorbuild, unsigniertem Apple-TV-Gerätebuild und allen vier ausgewählten Simulator-UI-Tests ohne Fehler. Die neue Formatanzeige wurde mit lokalen Testdaten geprüft. Die echte Amazon-Antwort auf den HLS-Versuch steht aus.
+
+## 19. HLS-Ressourcenantwort am Apple TV und Playlistdiagnose
+
+Der folgende Nutzerlauf beantwortet die in Abschnitt 18 noch offene Ressourcenfrage: Das Foto der Detailseite von **From Dusk Till Dawn [dt./OV]** zeigt **HTTP 200 · Format: HLS**. Die Erkennung basiert auf der `.m3u8`-Dateiendung. Zertifikat, Schlüsselkennungen und Sitzungshandoff wurden an den bekannten modernen Feldpfaden nicht gefunden; das beweist nicht ihre Abwesenheit in der gesamten Legacy-Antwort. Die Ressourcenliste fordert bislang kein separates Zertifikat an.
+
+`Tools/PrimeDeviceLogin/prime_playback_inspect.py` erfasst nun mit der bestehenden Mac-Geräteregistrierung für den exakt ausgewählten Film und seinen Trailer die JSON-Struktur sowie HLS-Schlüssel-Tags aus der gewählten Playlist und höchstens einer Variante. Die Mac-Registrierung bleibt getrennt von der nativen tvOS-Sitzung und ist im Bericht entsprechend bezeichnet. Private Werte und Medienadressen bleiben aus dem Bericht. Ein neuer Login, Segmentabruf oder Lizenzrequest gehört nicht zu diesem Diagnosebefehl.
+
+Alle **47 Python-Prüfungen** bestanden, darunter zwölf neue Fälle für Editionsauswahl, Requestgleichheit, Antwortstruktur, HLS-Parsing, begrenzte Playlistabrufe und bereinigte Fehlerberichte. Der neue Helper verändert keine App-Dateien; ein weiterer tvOS-Build war dafür nicht erforderlich. Ein echter Lauf des Mac-Helfers steht noch aus. [Vollständiger Befund und ausführbarer Befehl](evidence/2026-12-02-native-hls-live.md)
