@@ -241,7 +241,7 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
              "detail_mismatched_title", "mismatched"),
             (200, {"resource": {"metadata": {"errorId": "private-error"}}},
              "detail_service_error", None),
-            (400, {"error": {"message": "private-message"}}),
+            (400, {"error": {"message": "private-message"}},
              "detail_http_error", None),
             (200, "not json", "detail_invalid_json", None),
         ]
