@@ -332,3 +332,14 @@ python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
 ```
 
 This optional mode mirrors the existing `PrimeDeviceDetails.load` GET through the already registered Mac session. The title is selected from the existing library export (or the existing library lookup). It does not initialize media transport, follow returned actions, request playback resources or contact a license endpoint. Only allowlisted playback metadata field names, normalized paths, types, presence/counts, fixed material categories and a title-identity classification are reported. For a confirmed title, the library-action summary additionally reports known ordinary category labels (entitlement, consumption, quality and resolution), the boolean consumable state, identifier presence/equality and rental-field presence. Unknown category values are classified as unclassified, not copied. The vocabulary is not a service enum specification. Arbitrary key names and scalar values, including IDs, envelopes, handoff values, timestamps and URLs, are excluded. The fields remain distinct: library membership, entitlement type and consumable do not imply one another or an accepted DRM license. The scan limits and the distinction between confirmed and unconfirmed title identity are explicit. This is a separate Mac registration, not a capture of the live tvOS reply. The result cannot establish an authorized license contract.
+
+### Advertised HLS variant quality (master only)
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
+  --title "From Dusk Till Dawn [dt./OV]" \
+  --material Feature --master-only \
+  --output "$HOME/Downloads/prime-hls-quality-report.json"
+```
+
+This mode repeats the existing HLS resource request and inspects the selected root playlist without following variant, audio or segment addresses. The report lists each advertised ordinary variant's resolution, peak aggregate bandwidth, average aggregate bandwidth and frame rate when present. I-frame-only entries are not ordinary video variants. The inventory is bounded to 256 entries; truncation is explicit. Missing or invalid attributes are omitted. Playlist addresses and opaque attributes are not included in the inventory. These are advertised metadata, not a measured playback quality or a guarantee of entitlement, license acceptance or device support. The Mac registration is separate from the physical tvOS registration. No request parameters, DRM settings, device profile or license handling are changed.

@@ -753,6 +753,82 @@ second.m3u8?token=private-second
         for private in (KEY_URI, "private-key", "private-audio", "private-variant", "private-second", "https://"):
             self.assertNotIn(private, serialized)
 
+    def test_master_only_reports_every_advertised_variant_without_following_it(self):
+        master = '''#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",URI="audio.m3u8?secret=private-audio"
+#EXT-X-STREAM-INF:BANDWIDTH=2000000,AVERAGE-BANDWIDTH=1800000,RESOLUTION=1024x576,FRAME-RATE=23.976
+low.m3u8?secret=private-low
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,FRAME-RATE=24.0
+high.m3u8?secret=private-high
+#EXT-X-STREAM-INF:BANDWIDTH=0,RESOLUTION=0x1080,FRAME-RATE=unknown
+unknown.m3u8?secret=private-unknown
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,RESOLUTION=640x360,URI="iframe.m3u8?secret=private-iframe"
+'''
+        api = ScriptedAPI([(200, resource_body())])
+        media = ScriptedMedia({MASTER_URL: (200, master)})
+        active = session()
+        with tempfile.TemporaryDirectory() as folder:
+            result = probe.inspect_material(api, media, active, Path(folder) / "session.json",
+                                            item(), "Feature", master_only=True)
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(api.requests[0][1], "POST")
+        self.assertEqual(media.requests, [MASTER_URL])
+        self.assertEqual(result["result"], "metadata_read")
+        self.assertEqual(result["hls"]["sample_scope"], "master_only")
+        self.assertIsNone(result["hls"]["variant"])
+        root = result["hls"]["root"]
+        self.assertEqual(root["playlist_type"], "master")
+        self.assertEqual(root["variant_count"], 3)
+        self.assertEqual(root["variants"], [
+            {"index": 1, "bandwidth": 2000000, "average_bandwidth": 1800000,
+             "resolution": "1024x576", "frame_rate": 23.976},
+            {"index": 2, "bandwidth": 5000000, "resolution": "1920x1080", "frame_rate": 24.0},
+            {"index": 3},
+        ])
+        self.assertFalse(root["variants_truncated"])
+        serialized = json.dumps(result)
+        for private in (MASTER_URL, "private-audio", "private-low", "private-high",
+                        "private-unknown", "private-iframe", active.access_token, CATALOG_ID):
+            self.assertNotIn(private, serialized)
+
+    def test_variant_inventory_has_explicit_bound(self):
+        count = probe.MAX_REPORTED_VARIANTS + 1
+        master = "#EXTM3U\n" + "#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=640x360\nvariant.m3u8\n" * count
+        summary, _ = probe.parse_hls(master, MASTER_URL)
+        self.assertEqual(summary["variant_count"], count)
+        self.assertEqual(len(summary["variants"]), probe.MAX_REPORTED_VARIANTS)
+        self.assertTrue(summary["variants_truncated"])
+
+    def test_master_only_cli_uses_existing_resource_request(self):
+        active = session()
+        api = ScriptedAPI([
+            (200, {"territoryConfig": {"avMarketplace": login.MARKETPLACE_DE}}),
+            (200, resource_body()),
+        ])
+        media = ScriptedMedia({MASTER_URL: (200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nprivate-variant.m3u8\n")})
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "session.json"
+            library_path = Path(folder) / "library.json"
+            report_path = Path(folder) / "master.json"
+            login.save_session(session_path, active)
+            library_path.write_text(json.dumps(library(item())), encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(probe.login, "Transport", return_value=api), \
+                    patch.object(probe, "MediaTransport", return_value=media), \
+                    contextlib.redirect_stdout(output):
+                result = probe.main(["--title", TITLE, "--material", "Feature", "--master-only",
+                                     "--session", str(session_path), "--library", str(library_path),
+                                     "--output", str(report_path)])
+            self.assertEqual(result, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(api.requests), 2)
+            expected_url, _, expected_body = probe.build_resource_request(active, item(), "Feature")
+            self.assertEqual(api.requests[-1][2], expected_url)
+            self.assertEqual(api.requests[-1][-1], expected_body)
+            self.assertEqual(media.requests, [MASTER_URL])
+            self.assertEqual(report["materials"][0]["hls"]["root"]["variants"][0]["resolution"], "1280x720")
+            self.assertNotIn("private-variant", json.dumps(report) + output.getvalue())
+
     def test_only_master_and_first_variant_are_read_without_keys_segments_or_licenses(self):
         master = f'''#EXTM3U
 #EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="{KEY_URI}",KEYFORMAT="com.apple.streamingkeydelivery"

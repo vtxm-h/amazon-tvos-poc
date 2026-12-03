@@ -24,6 +24,7 @@ RESOURCE_URL = "https://atv-ps-eu.amazon.de/cdp/catalog/GetPlaybackResources"
 DETAIL_URL = "https://atv-ps-eu.amazon.de/cdp/mobile/getDataByTransform/v1/android/atf/v3.jstl"
 REPORT_SCOPE = "prime_playback_metadata_diagnostic"
 MAX_MEDIA_BYTES = 2 * 1024 * 1024
+MAX_REPORTED_VARIANTS = 256
 MEDIA_DOMAINS = (
     "pv-cdn.net", "akamaized.net", "akamaihd.net", "fastly-edge.com",
     "aiv-cdn.net", "cloudfront.net", "amazonvideo.com",
@@ -542,12 +543,18 @@ def _attributes(text):
 
 def _variant_metadata(attributes):
     result = {}
-    bandwidth = attributes.get("BANDWIDTH", "")
-    if re.fullmatch(r"[0-9]{1,12}", bandwidth):
-        result["bandwidth"] = int(bandwidth)
+    for tag, field in (("BANDWIDTH", "bandwidth"), ("AVERAGE-BANDWIDTH", "average_bandwidth")):
+        bandwidth = attributes.get(tag, "")
+        if re.fullmatch(r"[0-9]{1,12}", bandwidth) and int(bandwidth) > 0:
+            result[field] = int(bandwidth)
     resolution = attributes.get("RESOLUTION", "")
     if re.fullmatch(r"[0-9]{1,5}x[0-9]{1,5}", resolution):
-        result["resolution"] = resolution
+        width, height = (int(part) for part in resolution.split("x"))
+        if width > 0 and height > 0:
+            result["resolution"] = f"{width}x{height}"
+    frame_rate = attributes.get("FRAME-RATE", "")
+    if re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,6})?", frame_rate) and float(frame_rate) > 0:
+        result["frame_rate"] = float(frame_rate)
     if "CODECS" in attributes:
         result["codecs"] = [
             codec if re.fullmatch(r"(?:avc1|avc3|hvc1|hev1|mp4a|ac-3|ec-3|av01|vp09)(?:\.[A-Za-z0-9.]+)?", codec)
@@ -585,6 +592,7 @@ def parse_hls(body, base_url):
     }
     summary = {
         "valid_hls": True, "playlist_type": "unknown", "tags": {}, "variant_count": 0,
+        "variants": [], "variants_truncated": False,
         "keys": [], "skd_present": False, "segment_count": 0,
         "duration_seconds": 0.0, "endlist": False,
     }
@@ -601,9 +609,21 @@ def parse_hls(body, base_url):
                 except ValueError:
                     raise login.FlowError("hls", "invalid_variant_uri") from None
                 summary["variant_count"] += 1
+                metadata = _variant_metadata(pending)
+                if len(summary["variants"]) < MAX_REPORTED_VARIANTS:
+                    # Only numeric quality attributes; no URL, rendition ID,
+                    # arbitrary codec string or other opaque attribute.
+                    summary["variants"].append({
+                        "index": summary["variant_count"],
+                        **{field: metadata[field] for field in (
+                            "resolution", "bandwidth", "average_bandwidth", "frame_rate"
+                        ) if field in metadata},
+                    })
+                else:
+                    summary["variants_truncated"] = True
                 if first_variant is None:
                     first_variant = url
-                    summary["selected_variant"] = _variant_metadata(pending)
+                    summary["selected_variant"] = metadata
                 pending = None
             continue
         tag, _, value = line[1:].partition(":")
@@ -927,7 +947,8 @@ def _license_error_details(document, private):
 
 def inspect_material(api, media, session, session_path, item, material, *,
                      certificate_resource=False, license_resource_probe=False,
-                     license_resource_comparison=False, include_error_text=False):
+                     license_resource_comparison=False, include_error_text=False,
+                     master_only=False):
     license_check = license_resource_probe or license_resource_comparison
     report = {
         "material": material,
@@ -937,7 +958,8 @@ def inspect_material(api, media, session, session_path, item, material, *,
                               else "apple_hls_experiment"),
         "resources": {"http_status": None, "attempt_http_statuses": [], "schema": [],
                       "schema_truncated": False, "manifest_source_path": None},
-        "hls": {"sample_scope": ("not_requested" if certificate_resource or license_check else "root_and_one_variant"),
+        "hls": {"sample_scope": ("not_requested" if certificate_resource or license_check
+                                 else "master_only" if master_only else "root_and_one_variant"),
                 "root": None, "variant": None},
     }
     private = [session.access_token, session.refresh_token, session.device_id, item.get("id")]
@@ -1016,7 +1038,7 @@ def inspect_material(api, media, session, session_path, item, material, *,
             raise login.FlowError("hls", "playlist_http_error")
         summary, variant = parse_hls(response.body, response.url)
         report["hls"]["root"].update(summary)
-        if variant is not None:
+        if variant is not None and not master_only:
             response = media.get(variant)
             report["hls"]["variant"] = {"http_status": response.status}
             if not 200 <= response.status < 300:
@@ -1113,6 +1135,8 @@ def main(argv=None):
     parser.add_argument("--title", required=True, help="Exakter Filmtitel einschließlich Editionszusatz.")
     parser.add_argument("--material", choices=("Feature", "Trailer", "both"), default="both")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--master-only", action="store_true",
+                      help="Inspect advertised HLS variant quality in the root playlist only.")
     mode.add_argument("--detail-metadata", action="store_true",
                       help="Inspect the existing native title-detail response; export only known metadata field presence.")
     mode.add_argument("--certificate-resource", action="store_true",
@@ -1174,7 +1198,8 @@ def main(argv=None):
                 result = inspect_material(api, media, session, args.session, item, material,
                                           certificate_resource=args.certificate_resource,
                                           license_resource_probe=args.license_resource_probe,
-                                          include_error_text=args.include_error_text)
+                                          include_error_text=args.include_error_text,
+                                          master_only=args.master_only)
                 document["materials"].append(result)
                 login.report("playback_inspect", material=material, result=result["result"],
                              http=result["resources"]["http_status"])
