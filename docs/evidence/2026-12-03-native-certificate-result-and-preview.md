@@ -147,3 +147,23 @@ Alle acht Aktionen der archivierten Antworten nennen `consumptionType=STREAM`, `
 Die vorhandene Detaildiagnose erhält ein begrenztes `library_action_metadata`-Objekt für den bestätigten Titel. Nur die direkt gelieferten Wiedergabeaktionen werden kategorisiert. Bekannte gewöhnliche Kategorien, Boolean-Nutzbarkeit, Präsenz- und Gleichheitsbeobachtungen sowie die Präsenz von Leihmetadaten werden ausgegeben. Die Kategorienliste ist eine begrenzte Darstellungs-Auswahl, keine vollständige Spezifikation der Amazon-Enums. Unbekannte Kategorien bleiben unklassifiziert. Weder Identifikatorwerte noch Zeitstempel werden ausgegeben, und keine Identifikatorbeziehung wird für weitere Anfragen verwendet. Der Request, die App und ihre Berechtigungsbehandlung bleiben unverändert. Ein weiterer Gerätebericht ist für den Nachweis der konkreten Metadaten des Kundentitels erforderlich.
 
 Quellen: [Detail-Film](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/dev/analysis/detail-atf-v3-movie.json), [Detail-Staffel](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/dev/analysis/detail-atf-v3-season.json), [API-Analyse](https://github.com/ScriptGod1337/amazon-vod-fireos/blob/01d93d5d63a8795814a77299890abb601b7c131a/dev/analysis/detail-page-api.md).
+
+## Gemessene Angebots- und Berechtigungsmetadaten
+
+Der Nutzer lieferte am 03.12.2026 den erweiterten Bericht `prime-title-detail-extended.json` für **From Dusk Till Dawn [dt./OV]**. Die separate Mac-Gerätesitzung erhielt beim ersten Detailabruf HTTP 200; die Titelidentität war bestätigt, der Struktur- und Aktionsscan vollständig.
+
+Die einzige Wiedergabeaktion ist `Feature`. Ihre beobachteten Werte:
+
+| Feld | Wert |
+| --- | --- |
+| entitlementType | PURCHASE |
+| consumptionType | STREAM |
+| consumable | true |
+| videoQuality | SD |
+| playbackResolution | RES_576P |
+
+`playbackId`, `offerAsin` und `videoSourceId` sind vorhanden. `playbackId` entspricht `offerAsin`, unterscheidet sich aber von `titleId` und `videoSourceId`. Dies bestätigt die zuvor in den acht ScriptGod-Beispielen beobachtete Beziehung auch für diesen konkreten Kauftitel. `windowStart` ist vorhanden; `windowEnd`, `isRentalClockStarted`, `rentalTermHoursToPlayback` und `rentalTermHoursToStart` sind null. Daraus wird keine unbegrenzte zukünftige Verfügbarkeit abgeleitet.
+
+Im Unterschied zu den publizierten Beispielen mit PRIME_SUBSCRIPTION und FREE ist hier PURCHASE direkt beobachtet. Kundenbibliothekszugehörigkeit, Berechtigungsart und die gemeldete Nutzbarkeit sind getrennte Eigenschaften. SD/RES_576P bezeichnet die Metadaten der angebotenen Aktion und belegt weder die tatsächliche Streamqualität noch eine endgültige Qualitätsgrenze des Apple TV.
+
+Keine weiteren nicht zugeordneten Wiedergabe-/Berechtigungsfeldvorkommen im erweiterten Scan. Playback-Envelope und Session-Handoff bleiben in dieser Antwort unbeobachtet. Die explizite Kaufberechtigung ist ein Katalog-/Berechtigungsbefund und ersetzt keine erfolgreiche DRM-Lizenzfreigabe. Die App, Anfragen und Zugriffskontrollen bleiben unverändert.
