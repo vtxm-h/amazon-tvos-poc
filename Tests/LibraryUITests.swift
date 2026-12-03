@@ -71,6 +71,19 @@ final class LibraryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["library-resource-details"].label.contains("Format: HLS"))
         XCTAssertTrue(hasFocus(trailer), "The trailer action must retain focus after its asynchronous check")
 
+        // The local fixture refuses a preview context; no network or DRM call.
+        let playTrailer = app.buttons["library-trailer-play"]
+        XCTAssertTrue(playTrailer.exists)
+        remote.press(.right)
+        XCTAssertTrue(hasFocus(playTrailer))
+        remote.press(.select)
+        let playbackError = app.staticTexts["library-trailer-playback-issue"]
+        XCTAssertTrue(playbackError.waitForExistence(timeout: 5))
+        XCTAssertTrue(playbackError.label.contains("Trailer:"))
+        XCTAssertTrue(hasFocus(playTrailer))
+
+        remote.press(.left)
+        XCTAssertTrue(hasFocus(trailer))
         remote.press(.left)
         XCTAssertTrue(hasFocus(feature))
         remote.press(.select)

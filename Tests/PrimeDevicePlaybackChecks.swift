@@ -16,7 +16,8 @@ enum PrimeDevicePlaybackChecks {
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
-        print("PASS 8 native Prime playback-resource checks with synthetic responses")
+        try await trailerContextRequiresBoundPreview()
+        print("PASS 9 native Prime playback-resource checks with synthetic responses")
     }
 
     private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
@@ -272,6 +273,53 @@ enum PrimeDevicePlaybackChecks {
         }
         try require(report.outcome == .unrecognizedResponse && report.manifestFormat == .none,
                     "ambiguous Apple resources must not select an arbitrary URL")
+    }
+
+    private static func trailerContextRequiresBoundPreview() async throws {
+        let selected = title()
+        let url = "https://fixture.pv-cdn.net/trailer.m3u8?signature=synthetic"
+        func body(material: String = "Trailer", returnedID: String? = nil,
+                  keys: Any? = nil, mediaURL: String? = nil,
+                  defaultID: String = "selected") -> [String: Any] {
+            var manifest: [String: Any] = ["url": mediaURL ?? url]
+            if let keys { manifest["fairplayKeyIds"] = keys }
+            return [
+                "returnedTitleRendition": ["titleId": returnedID ?? selected.amazonCatalogID!,
+                                           "videoMaterialType": material],
+                "playbackUrls": ["defaultUrlSetId": defaultID, "urlSets": [
+                    "selected": ["urls": ["manifest": manifest]],
+                    "other": ["urls": ["manifest": ["url": "https://fixture.pv-cdn.net/other.m3u8"]]]
+                ]]
+            ]
+        }
+        let wire = try Wire(body())
+        let result = try await PrimeDevicePlayback().trailerURL(for: selected, deviceID: deviceID) {
+            try await wire.send($0)
+        }
+        try require(result.absoluteString == url, "the preview retains the selected signed HLS URL verbatim")
+        let requests = await wire.requests
+        let query = URLComponents(url: requests[0].url!, resolvingAgainstBaseURL: false)?.queryItems
+        try require(requests.count == 1 && query?.first(where: { $0.name == "videoMaterialType" })?.value == "Trailer",
+                    "preview acquisition sends exactly one Trailer resource request")
+        let cases: [([String: Any], PrimeDevicePlayback.Failure)] = [
+            (body(material: "Feature"), .invalidTrailer),
+            (body(returnedID: "different-title"), .invalidTrailer),
+            (body(keys: ["skd://synthetic-protected"]), .protectedTrailer),
+            (body(keys: "malformed-key-list"), .protectedTrailer),
+            (body(mediaURL: "https://pv-cdn.net.example.invalid/trailer.m3u8"), .invalidTrailer),
+            (body(defaultID: "missing"), .invalidTrailer)
+        ]
+        for (payload, expected) in cases {
+            let wire = try Wire(payload)
+            do {
+                _ = try await PrimeDevicePlayback().trailerURL(for: selected, deviceID: deviceID) {
+                    try await wire.send($0)
+                }
+                throw CheckFailure(message: "unbound or protected preview accepted")
+            } catch let failure as PrimeDevicePlayback.Failure {
+                try require(failure == expected, "specific preview rejection")
+            }
+        }
     }
 
     private static func dashBody() -> [String: Any] {

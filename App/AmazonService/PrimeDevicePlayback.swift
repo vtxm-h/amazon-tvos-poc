@@ -9,7 +9,8 @@ import FoundationNetworking
 /// See Tools/PrimeDeviceLogin/SCRIPTGOD_LICENSE.txt.
 /// The reference profile is DASH/CENC. The HLS/FAIRPLAY override is an explicit
 /// experiment with the same registered device, not a recovered Apple request.
-/// Neither result is an AVFoundation context or evidence of a FairPlay license.
+/// Resource diagnostics are not evidence of a FairPlay license.
+/// A separate preview-only path can hand an explicitly identified trailer to AVFoundation.
 struct PrimeDevicePlayback: Sendable {
     enum Material: String, Hashable, Sendable {
         // PlayerActivity's default is Feature for films and episodes alike.
@@ -19,6 +20,8 @@ struct PrimeDevicePlayback: Sendable {
     enum Failure: String, Error, Equatable, Sendable {
         case invalidSelection = "invalid_playback_selection"
         case invalidResponse = "invalid_playback_response"
+        case invalidTrailer = "invalid_trailer_response"
+        case protectedTrailer = "protected_trailer_requires_fairplay"
     }
 
     enum Profile: String, Equatable, Sendable {
@@ -76,7 +79,7 @@ struct PrimeDevicePlayback: Sendable {
                 case .hls:
                     return "Amazon liefert HLS für diesen \(material). Der FairPlay-Lizenzanschluss ist noch offen."
                 case .dash:
-                    return requestedProfile == .appleHLSExperiment
+                    return requestedProfile != .scriptGodDASH
                         ? "Amazon liefert trotz HLS-Anfrage einen DASH-Stream für diesen \(material)."
                         : "Amazon liefert DASH-Ressourcen für diesen \(material)."
                 case .other, .none:
@@ -111,6 +114,58 @@ struct PrimeDevicePlayback: Sendable {
         profile: Profile = .scriptGodDASH,
         send: @Sendable (URLRequest) async throws -> PrimeDeviceHTTPResponse
     ) async throws -> Report {
+        let response = try await requestResources(for: title, material: material, deviceID: deviceID,
+                                                  profile: profile, send: send)
+        return Self.report(response, material: material, profile: profile)
+    }
+
+    /// Preview only: no feature request, license exchange, DRM fallback or key
+    /// handling. AVFoundation enforces any protection in the returned playlist.
+    func trailerURL(
+        for title: LibraryTitle, deviceID: String,
+        send: @Sendable (URLRequest) async throws -> PrimeDeviceHTTPResponse
+    ) async throws -> URL {
+        let response = try await requestResources(for: title, material: .trailer, deviceID: deviceID,
+                                                  profile: .appleHLSExperiment, send: send)
+        let report = Self.report(response, material: .trailer, profile: .appleHLSExperiment)
+        guard report.outcome == .resourcesReturned, report.manifestFormat == .hls,
+              let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any],
+              let requestedID = title.amazonCatalogID,
+              let rendition = root["returnedTitleRendition"] as? [String: Any],
+              rendition["videoMaterialType"] as? String == Material.trailer.rawValue,
+              (rendition["asin"] as? String == requestedID || rendition["titleId"] as? String == requestedID),
+              let playback = root["playbackUrls"] as? [String: Any],
+              let sets = playback["urlSets"] as? [String: [String: Any]],
+              let selectedID = playback["defaultUrlSetId"] as? String,
+              let urls = sets[selectedID]?["urls"] as? [String: Any],
+              let manifest = urls["manifest"] as? [String: Any],
+              let rawURL = Self.nonempty(manifest["url"]),
+              let url = URL(string: rawURL, encodingInvalidCharacters: false),
+              Self.isTrailerMediaURL(url) else { throw Failure.invalidTrailer }
+        // The absence of this field is not a guarantee of unencrypted media.
+        // Never install a preview as a clear context if FairPlay IDs are supplied.
+        if let keys = manifest["fairplayKeyIds"], !(keys is NSNull) {
+            guard let list = keys as? [String], list.isEmpty else { throw Failure.protectedTrailer }
+        }
+        guard !report.hasFairPlayKeyIDs else { throw Failure.protectedTrailer }
+        try Task.checkCancellation()
+        return url
+    }
+
+    private static func isTrailerMediaURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+              url.fragment == nil, url.port == nil || url.port == 443,
+              url.absoluteString.utf8.count <= 16_384, url.pathExtension.lowercased() == "m3u8",
+              let host = url.host?.lowercased() else { return false }
+        let domains = ["pv-cdn.net", "akamaized.net", "akamaihd.net", "fastly-edge.com",
+                       "aiv-cdn.net", "cloudfront.net", "amazonvideo.com"]
+        return domains.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    private func requestResources(
+        for title: LibraryTitle, material: Material, deviceID: String, profile: Profile,
+        send: @Sendable (URLRequest) async throws -> PrimeDeviceHTTPResponse
+    ) async throws -> PrimeDeviceHTTPResponse {
         try Task.checkCancellation()
         guard let itemID = title.amazonCatalogID, !itemID.isEmpty, itemID.utf8.count <= 2_048,
               !itemID.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
@@ -146,7 +201,7 @@ struct PrimeDevicePlayback: Sendable {
         guard response.url.path == Self.endpoint.path, response.url.fragment == nil,
               response.data.count <= 4 * 1_024 * 1_024,
               (100...599).contains(response.status) else { throw Failure.invalidResponse }
-        return Self.report(response, material: material, profile: profile)
+        return response
     }
 
     private static func report(_ response: PrimeDeviceHTTPResponse, material: Material, profile: Profile) -> Report {

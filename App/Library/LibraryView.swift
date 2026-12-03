@@ -13,6 +13,7 @@ struct LibraryView: View {
     private let playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
     private let loadTitleDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)?
     private let checkPlayback: (@Sendable (LibraryTitle, PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report)?
+    private let loadTrailerURL: (@Sendable (LibraryTitle) async throws -> URL)?
     private let loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)?
     private let accountAction: (() -> Void)?
     private let repositoryLabel: String
@@ -60,6 +61,7 @@ struct LibraryView: View {
          playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>? = nil,
          loadTitleDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)? = nil,
          checkPlayback: (@Sendable (LibraryTitle, PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report)? = nil,
+         loadTrailerURL: (@Sendable (LibraryTitle) async throws -> URL)? = nil,
          loadPrimeDetails: (@Sendable (PrimeContentID) async throws -> PrimeCatalogItem)? = nil,
          repositoryLabel: String = "Demobibliothek · Fiktive Titel",
          primeUnavailableMessage: String? = nil,
@@ -70,6 +72,7 @@ struct LibraryView: View {
         self.playbackSessions = playbackSessions
         self.loadTitleDetails = loadTitleDetails
         self.checkPlayback = checkPlayback
+        self.loadTrailerURL = loadTrailerURL
         self.loadPrimeDetails = loadPrimeDetails
         self.accountAction = accountAction
         self.repositoryLabel = repositoryLabel
@@ -120,7 +123,8 @@ struct LibraryView: View {
                 case let .title(id):
                     if case let .ready(catalog) = state, let title = catalog[id] {
                         LibraryTitleView(title: title, catalog: catalog, playbackSessions: playbackSessions,
-                                         loadDetails: loadTitleDetails, checkPlayback: checkPlayback)
+                                         loadDetails: loadTitleDetails, checkPlayback: checkPlayback,
+                                         loadTrailerURL: loadTrailerURL)
                     }
                 case let .prime(id, child):
                     if let selectedPrime, selectedPrime.id == id,

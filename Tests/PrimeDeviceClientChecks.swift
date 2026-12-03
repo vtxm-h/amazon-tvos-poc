@@ -20,7 +20,8 @@ enum PrimeDeviceClientChecks {
         try await detailsAfterLogoutCannotReturnAccountData()
         try await playbackProbeUsesSessionAndRenewsRejectedBearer()
         try await playbackProbeAfterLogoutCannotReturnResources()
-        print("PASS 11 native Prime-Sitzungsprüfungen mit isolierten Antworten")
+        try await trailerContextUsesSessionAndRejectsLateResult()
+        print("PASS 12 native Prime-Sitzungsprüfungen mit isolierten Antworten")
     }
 
     private static func session(expired: Bool = false) -> PrimeDeviceSession {
@@ -205,7 +206,8 @@ enum PrimeDeviceClientChecks {
         try require(requests.count == 5 && requests[2].url?.path == "/auth/token",
                     "rejected playback bearer must renew once, preserving later trailer request")
         try require(feature.material == .feature && trailer.material == .trailer
-                    && feature.requestedProfile == .appleHLSExperiment && trailer.requestedProfile == .appleHLSExperiment
+                    && feature.requestedProfile == .appleHLSCertificateExperiment
+                    && trailer.requestedProfile == .appleHLSExperiment
                     && feature.outcome == .resourcesReturned && trailer.outcome == .resourcesReturned
                     && feature.manifestFormat == .dash && trailer.manifestFormat == .dash,
                     "feature and trailer receive their own diagnostic results")
@@ -228,6 +230,8 @@ enum PrimeDeviceClientChecks {
             try require(values["deviceDrmOverride"] == "FAIRPLAY" && values["deviceStreamingTechnologyOverride"] == "HLS"
                         && values["deviceTypeID"] == PrimeDeviceProfile.deviceType,
                         "native format attempt uses the current device identity, including after refresh")
+            try require(values["desiredResources"]?.contains("FairPlayApplicationCertificate") == (material == "Feature"),
+                        "only the feature requests the experimental certificate resource")
         }
         try require(memory.value?.refreshToken == "rotated-refresh" && memory.value?.deviceID == original.deviceID,
                     "playback renewal persists rotation with its existing device registration")
@@ -256,6 +260,36 @@ enum PrimeDeviceClientChecks {
         let requests = await wire.requests
         try require(status == .signedOut && memory.value == nil && requests.count == 2,
                     "late resource response cannot restore session or authorize a new request")
+    }
+
+    private static func trailerContextUsesSessionAndRejectsLateResult() async throws {
+        let body = #"{"returnedTitleRendition":{"titleId":"fixture-movie","videoMaterialType":"Trailer"},"playbackUrls":{"defaultUrlSetId":"preview","urlSets":{"preview":{"urls":{"manifest":{"url":"https://fixture.pv-cdn.net/trailer.m3u8?signature=synthetic"}}}}}}"#
+        let memory = Memory(session())
+        let pause = Pause()
+        let wire = Wire([Reply(200, startup), Reply(200, body), Reply(200, body, pause: pause)])
+        let client = makeClient(memory, wire)
+        await client.restore()
+        let title = detailTitle()
+        let url = try await client.trailerURL(for: title)
+        try require(url.pathExtension == "m3u8", "current signed-in session provides the preview")
+        let pending = Task { try await client.trailerURL(for: title) }
+        await pause.waitUntilEntered()
+        await client.signOut()
+        await pause.release()
+        do {
+            _ = try await pending.value
+            throw Failure(message: "late signed preview URL returned after logout")
+        } catch is CancellationError {}
+        do {
+            _ = try await client.trailerURL(for: title)
+            throw Failure(message: "signed-out trailer request accepted")
+        } catch PrimeDeviceError.sessionExpired {}
+        let requests = await wire.requests
+        try require(requests.count == 3 && requests[1].value(forHTTPHeaderField: "Authorization") == "Bearer fixture-access",
+                    "preview uses current account and no new request is sent after logout")
+        let query = URLComponents(url: requests[1].url!, resolvingAgainstBaseURL: false)?.queryItems
+        try require(query?.first(where: { $0.name == "videoMaterialType" })?.value == "Trailer",
+                    "the native preview path cannot request the feature")
     }
 
     private static func detailTitle() -> LibraryTitle {

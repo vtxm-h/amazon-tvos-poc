@@ -58,6 +58,7 @@ struct FairPlayPOCApp: App {
             provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace,
             loadTitleDetails: { title in LibraryDetailUITestFixture.details(for: title) },
             checkPlayback: { _, material in try await LibraryDetailUITestFixture.playbackReport(for: material) },
+            loadTrailerURL: { _ in throw PrimeDevicePlayback.Failure.invalidTrailer },
             repositoryLabel: "UI-Testfixture · Lokale Filmdetails",
             primeUnavailableMessage: "Der Prime-Katalog ist in dieser lokalen Testfixture nicht verfügbar."
         )
@@ -75,6 +76,7 @@ struct FairPlayPOCApp: App {
                 marketplace: AmazonMarket.germany.id,
                 loadTitleDetails: { [client] title in try await client.details(for: title) },
                 checkPlayback: { [client] title, material in try await client.probePlayback(for: title, material: material) },
+                loadTrailerURL: { [client] title in try await client.trailerURL(for: title) },
                 repositoryLabel: "Amazon.de · Kaufbibliothek",
                 primeUnavailableMessage: "Der Prime-Katalog ist noch nicht angebunden. Deine gekauften Filme und Staffeln findest du unter Filme und Serien.",
                 loadFailureMessage: "Die Amazon-Bibliothek konnte nicht vollständig geladen werden. Bitte erneut versuchen.",

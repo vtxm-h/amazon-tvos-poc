@@ -14,11 +14,14 @@ struct LibraryTitleView: View {
     var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>?
     var loadDetails: (@Sendable (LibraryTitle) async throws -> LibraryTitleDetails)?
     var checkPlayback: (@Sendable (LibraryTitle, PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report)?
+    var loadTrailerURL: (@Sendable (LibraryTitle) async throws -> URL)?
     var prime: PrimeDetailPresentation?
     var childRoute: (LibraryID) -> LibraryRoute = { .title($0) }
     @Environment(\.dismiss) private var dismiss
     @StateObject private var engine = NativeVideoPlayer()
     @State private var activePlayback: TitlePlaybackSession<LibraryPlaybackSelection>.Provider?
+    @State private var activeTrailer: TitlePlaybackSession<LibraryTitle>.Provider?
+    @State private var trailerAttempted = false
     @State private var details: LibraryTitleDetails?
     @State private var detailLoading = false
     @State private var detailFailed = false
@@ -34,6 +37,7 @@ struct LibraryTitleView: View {
     @FocusState private var detailRetryFocused: Bool
     @FocusState private var featureCheckFocused: Bool
     @FocusState private var trailerCheckFocused: Bool
+    @FocusState private var trailerPlayFocused: Bool
 
     private struct ResourceRequest: Hashable {
         let id = UUID()
@@ -118,6 +122,8 @@ struct LibraryTitleView: View {
         .modifier(NativePlaybackPresentation(engine: engine) {
             activePlayback?.close()
             activePlayback = nil
+            activeTrailer?.close()
+            activeTrailer = nil
         })
         .task(id: DetailRequest(title: title.id, retry: detailRetry)) {
             guard let loadDetails else { return }
@@ -164,6 +170,10 @@ struct LibraryTitleView: View {
             }
         }
         .onChange(of: title.id) {
+            activeTrailer?.close()
+            activeTrailer = nil
+            trailerAttempted = false
+            engine.stop()
             resourceRequest = nil
             resourceReport = nil
             resourceCheckFailed = false
@@ -228,6 +238,8 @@ struct LibraryTitleView: View {
                 }
                 if let playbackSessions, let selection = catalog.playbackSelection(for: title.id) {
                     Button {
+                        guard activeTrailer == nil, resourceRequest == nil else { return }
+                        trailerAttempted = false
                         let provider = playbackSessions.select(selection)
                         activePlayback = provider
                         engine.start(using: provider, requiresPresentation: true)
@@ -291,6 +303,16 @@ struct LibraryTitleView: View {
                     .buttonStyle(LibraryControlStyle(focused: trailerCheckFocused))
                     .focused($trailerCheckFocused)
                     .accessibilityIdentifier("library-trailer-check")
+                    if loadTrailerURL != nil {
+                        Button {
+                            startTrailer()
+                        } label: {
+                            Label("Trailer abspielen", systemImage: "play.fill")
+                        }
+                        .buttonStyle(LibraryControlStyle(focused: trailerPlayFocused))
+                        .focused($trailerPlayFocused)
+                        .accessibilityIdentifier("library-trailer-play")
+                    }
                 }
             }
             if checkingResources {
@@ -305,13 +327,40 @@ struct LibraryTitleView: View {
                 Text("Die Wiedergabeprüfung konnte nicht abgeschlossen werden.")
                     .accessibilityIdentifier("library-resource-result")
             }
+            if trailerAttempted {
+                if engine.startupStage != nil {
+                    ProgressView("Trailer wird vorbereitet …")
+                } else if let issue = engine.issue {
+                    Text("Trailer: " + playbackFailure(issue))
+                        .accessibilityIdentifier("library-trailer-playback-issue")
+                }
+            }
         }
+    }
+
+    private func startTrailer() {
+        guard let loadTrailerURL, resourceRequest == nil, activeTrailer == nil,
+              engine.startupStage == nil, engine.presentation == nil,
+              currentDetails?.isTrailerAvailable == true else { return }
+        resourceReport = nil
+        resourceCheckFailed = false
+        trailerAttempted = true
+        activePlayback?.close()
+        activePlayback = nil
+        let sessions = TitlePlaybackSession<LibraryTitle> { request in
+            let url = try await loadTrailerURL(request.title)
+            return .init(request: request, context: PlaybackContext(manifestURL: url, fairPlay: nil))
+        }
+        let provider = sessions.select(title)
+        activeTrailer = provider
+        engine.start(using: provider, requiresPresentation: true)
     }
 
     private func requestResources(_ material: PrimeDevicePlayback.Material) {
         // Keep both controls focusable during the request. Disabling the focused
         // button would send focus away; the pending request rejects repeat input.
-        guard resourceRequest == nil else { return }
+        guard resourceRequest == nil, activeTrailer == nil, engine.startupStage == nil else { return }
+        trailerAttempted = false
         resourceRequest = ResourceRequest(title: title.id, material: material)
     }
 

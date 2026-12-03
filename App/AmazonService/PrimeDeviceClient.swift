@@ -310,6 +310,29 @@ actor PrimeDeviceClient: LibraryRepository {
         }
     }
 
+    /// A preview is acquired afresh through the current account.
+    /// Never return a signed URL after this account operation ended.
+    func trailerURL(for title: LibraryTitle) async throws -> URL {
+        let id = operation
+        try check(id)
+        guard status == .signedIn, let session,
+              session.marketplace == PrimeDeviceProfile.marketplaceDE else { throw PrimeDeviceError.sessionExpired }
+        let deviceID = session.deviceID
+        do {
+            let url = try await PrimeDevicePlayback().trailerURL(for: title, deviceID: deviceID) { [weak self] request in
+                guard let self else { throw CancellationError() }
+                return try await self.authorizedRequest(request, deviceID: deviceID, operation: id)
+            }
+            try check(id)
+            print("prime_playback material=Trailer result=preview_context_available")
+            return url
+        } catch {
+            try check(id)
+            if let error = error as? PrimeDeviceError, error == .sessionExpired { failed(error, operation: id) }
+            throw error
+        }
+    }
+
     private func authorizedGET(_ request: URLRequest, deviceID: String, operation id: UUID) async throws -> PrimeDeviceHTTPResponse {
         guard request.httpMethod == "GET" else { throw PrimeDeviceError.unexpectedDestination }
         return try await authorizedRequest(request, deviceID: deviceID, operation: id)
