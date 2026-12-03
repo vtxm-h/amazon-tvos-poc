@@ -107,3 +107,15 @@ Am 03.12.2026 bestätigte der Nutzer für den physischen Apple TV die Anzeige `S
 Der bisherige isolierte und der kontrollierte Lizenzressourcentest lieferten `PRS.InvalidRequest`, zeichneten aber nur fest klassifizierte Fehlermerkmale auf. Auf ausdrücklichen Wunsch des Nutzers erhält der Mac-Helfer den optionalen Schalter `--include-error-text` für die bestehenden Lizenzressourcendiagnosen. Er ändert weder die Ressourcennamen, Requestparameter, Clientidentität, den leeren Request-Body noch die Anzahl der Testanfragen. Keine Medienabfrage, kein SPC-/CKC-Transport und keine Lizenzverarbeitung werden ergänzt.
 
 Die Auswertung erfasst ausschließlich begrenzte, bereinigte Textausschnitte und strukturierte Fehlernamen aus bekannten Fehlerobjekten. Unbekannte Nutzdatenfelder werden nicht besucht, der vollständige Antwortkörper wird nicht gespeichert, und der Fehlertext erscheint nicht im Terminal. Bekannte Sitzungswerte, IDs, URI, Adressen, sensitive Zuweisungen und lange opaque Zeichenfolgen werden nach Möglichkeit redigiert. Da beliebiger Serverfreitext nicht vollständig als unbedenklich garantiert werden kann, ist der zusätzliche lokale Bericht vor Weitergabe zu prüfen. Der Standardbericht ohne Opt-in bleibt unverändert. Neue Tests prüfen unveränderte Requests, Ausgabebeschränkungen, Redaktion, lokale Ausgabe und fehlende Medienabrufe. Die native App bleibt unverändert.
+
+## Vollständiger Fehlerbefund des isolierten Ressourcenabrufs
+
+Der lokale Bericht `prime-license-error-details.json`, vom Nutzer am 03.12.2026 geliefert, bestätigt erneut HTTP 200 für den isolierten, challenge-freien Metadatenabruf. Die Fehlerquelle ist ausschließlich `errorsByResource.FairPlayLicense`. Die opt-in Fehlerauswertung gibt drei Felder aus:
+
+- `errorCode`: `PRS.InvalidRequest`
+- `type`: `PRSInvalidRequestException`
+- `message`: `Cannot complete request.`
+
+Alle drei Einträge sind ungekürzt und nicht redigiert. Der Bericht weist null nicht ausgewertete Felder aus und meldet kein erreichtes Auswertungslimit. Kein Lizenzobjekt, kein übergeordneter Fehler. Die Fehlermeldung benennt weder fehlende Parameter noch eine konkrete Autorisierungsursache; der hypothetische Ressourcenname und der FairPlay-Lizenzvertrag bleiben unbestätigt. Eine weitere Verfeinerung derselben Fehlerauswertung verspricht aus diesem Befund keinen zusätzlichen Erkenntnisgewinn.
+
+Die bestätigten Gerätefunktionen bleiben unverändert. Es werden weder Anfragen mit geratenen Lizenzparametern noch Änderungen am Player vorgenommen.
