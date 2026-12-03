@@ -15,6 +15,7 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from pathlib import Path
 
 import prime_device_login as login
@@ -73,7 +74,8 @@ def select_title(document, title):
 
 
 def build_resource_request(session, item, material, *, certificate_resource=False,
-                           license_resource_probe=False, license_resource_comparison=False):
+                           license_resource_probe=False, license_resource_comparison=False,
+                           watch_session_id=None):
     """Construct an existing HLS profile or a bounded challenge-free metadata probe."""
     modes = (certificate_resource, license_resource_probe, license_resource_comparison)
     if (material not in {"Feature", "Trailer"}
@@ -82,6 +84,11 @@ def build_resource_request(session, item, material, *, certificate_resource=Fals
             or str(item.get("contentType", "")).upper() not in {"MOVIE", "FEATURE"}
             or session.marketplace != login.MARKETPLACE_DE
             or not re.fullmatch(r"[a-f0-9]{32}", session.device_id)):
+        raise login.FlowError("playback_resources", "invalid_selection")
+    if watch_session_id is not None and (
+        not certificate_resource or not isinstance(watch_session_id, str)
+        or not re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", watch_session_id)
+    ):
         raise login.FlowError("playback_resources", "invalid_selection")
     fields = {
         "asin": item["id"], "deviceTypeID": login.DEVICE_TYPE,
@@ -106,6 +113,8 @@ def build_resource_request(session, item, material, *, certificate_resource=Fals
         # object; its existence does not establish a legacy resource name.
         # This recognition probe contains no SPC and never consumes a license.
         fields["desiredResources"] = "FairPlayLicense"
+    if watch_session_id is not None:
+        fields["userWatchSessionId"] = watch_session_id
     headers = {
         **login.BASE_HEADERS, "Content-Type": "application/x-www-form-urlencoded",
         "Authorization": "Bearer " + session.access_token,
@@ -948,7 +957,7 @@ def _license_error_details(document, private):
 def inspect_material(api, media, session, session_path, item, material, *,
                      certificate_resource=False, license_resource_probe=False,
                      license_resource_comparison=False, include_error_text=False,
-                     master_only=False):
+                     master_only=False, watch_session_id=None):
     license_check = license_resource_probe or license_resource_comparison
     report = {
         "material": material,
@@ -963,12 +972,15 @@ def inspect_material(api, media, session, session_path, item, material, *,
                 "root": None, "variant": None},
     }
     private = [session.access_token, session.refresh_token, session.device_id, item.get("id")]
+    if watch_session_id is not None:
+        private.append(watch_session_id)
     try:
         for attempt in range(2):
             url, headers, body = build_resource_request(
                 session, item, material, certificate_resource=certificate_resource,
                 license_resource_probe=license_resource_probe,
-                license_resource_comparison=license_resource_comparison)
+                license_resource_comparison=license_resource_comparison,
+                watch_session_id=watch_session_id)
             response = api.request("playback_resources", "POST", url, headers, body)
             report["resources"]["http_status"] = response.status
             report["resources"]["attempt_http_statuses"].append(response.status)
@@ -1090,6 +1102,71 @@ def inspect_license_comparison(api, session, session_path, item, *, include_erro
     return reports, {"result": outcome, "candidate_sent": True}
 
 
+def _watch_session_observation(report):
+    """Report only known structural observations, not session credentials."""
+    resources = report["resources"]
+    schema = resources.get("schema", [])
+    entries = [entry for entry in schema if isinstance(entry, dict)]
+    session_fields = {
+        "$.sessionization", "$.sessionization.sessionHandoffToken",
+        "$.sessionization.userWatchSessionId", "$.userWatchSessionId",
+        "$.playbackEnvelope", "$.globalParameters.playbackEnvelope",
+    }
+    paths = sorted({entry["path"] for entry in entries if entry.get("path") in session_fields})
+    availability = resources.get("resource_availability", {})
+    healthy = (
+        report["result"] == "resource_metadata_read"
+        and resources.get("http_status") == 200
+        and availability.get("legacy_hls_manifest_present") is True
+        and availability.get("direct_certificate_field_present") is True
+        and availability.get("wrapped_certificate_field_present") is False
+        and all(availability.get(key) is False for key in
+                ("top_level_error_present", "playback_resource_error_present",
+                 "certificate_resource_error_present"))
+    )
+    return {
+        "baseline_resources_confirmed": healthy,
+        "schema_complete": bool(entries) and not resources.get("schema_truncated", True),
+        "recognized_session_fields": paths,
+        "handoff_nonempty_string_present": any(
+            entry.get("path") == "$.sessionization.sessionHandoffToken"
+            and entry.get("type") == "string" and entry.get("length", 0) > 0
+            for entry in entries
+        ),
+    }
+
+
+def inspect_watch_session_comparison(api, session, session_path, item):
+    """Compare the same metadata request with and without a correlation UUID."""
+    control = inspect_material(api, None, session, session_path, item, "Feature",
+                               certificate_resource=True)
+    observed_control = _watch_session_observation(control)
+    reports = [control]
+    comparison = {
+        "result": "control_not_confirmed", "candidate_sent": False,
+        "control": observed_control,
+    }
+    if not observed_control["baseline_resources_confirmed"]:
+        return reports, comparison
+    candidate = inspect_material(api, None, session, session_path, item, "Feature",
+                                 certificate_resource=True, watch_session_id=str(uuid.uuid4()))
+    reports.append(candidate)
+    observed_candidate = _watch_session_observation(candidate)
+    comparison.update(candidate_sent=True, candidate=observed_candidate)
+    if not observed_candidate["baseline_resources_confirmed"]:
+        comparison["result"] = "candidate_resources_not_confirmed"
+    elif not observed_control["schema_complete"] or not observed_candidate["schema_complete"]:
+        comparison["result"] = "session_metadata_inconclusive"
+    else:
+        comparison["result"] = (
+            "recognized_session_metadata_changed"
+            if (observed_control["recognized_session_fields"] != observed_candidate["recognized_session_fields"]
+                or observed_control["handoff_nonempty_string_present"] != observed_candidate["handoff_nonempty_string_present"])
+            else "no_recognized_session_metadata_change"
+        )
+    return reports, comparison
+
+
 def _check_output(path, session_path, library_path):
     if path.is_symlink():
         raise login.FlowError("playback_report", "output_must_be_regular_file")
@@ -1135,6 +1212,8 @@ def main(argv=None):
     parser.add_argument("--title", required=True, help="Exakter Filmtitel einschließlich Editionszusatz.")
     parser.add_argument("--material", choices=("Feature", "Trailer", "both"), default="both")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--watch-session-comparison", action="store_true",
+                      help="Compare the existing certificate metadata request with and without a local correlation UUID.")
     mode.add_argument("--master-only", action="store_true",
                       help="Inspect advertised HLS variant quality in the root playlist only.")
     mode.add_argument("--detail-metadata", action="store_true",
@@ -1151,7 +1230,8 @@ def main(argv=None):
     parser.add_argument("--library", type=Path, help="Vorhandener library.json-Export neben der Sitzungsdatei.")
     parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/prime-playback-report.json")
     args = parser.parse_args(argv)
-    if (args.detail_metadata or args.certificate_resource or args.license_resource_probe or args.license_resource_comparison) and args.material != "Feature":
+    if (args.detail_metadata or args.certificate_resource or args.license_resource_probe
+            or args.license_resource_comparison or args.watch_session_comparison) and args.material != "Feature":
         parser.error("resource diagnostic modes require --material Feature")
     if args.include_error_text and not (args.license_resource_probe or args.license_resource_comparison):
         parser.error("--include-error-text requires a license resource diagnostic mode")
@@ -1185,6 +1265,11 @@ def main(argv=None):
             result = inspect_detail(api, session, args.session, item)
             document["detail"] = result
             login.report("title_detail", result=result["result"], http=result["http_status"])
+        elif args.watch_session_comparison:
+            reports, comparison = inspect_watch_session_comparison(api, session, args.session, item)
+            document["materials"] = reports
+            document["watch_session_comparison"] = comparison
+            login.report("watch_session_comparison", result=comparison["result"])
         elif args.license_resource_comparison:
             reports, comparison = inspect_license_comparison(
                 api, session, args.session, item, include_error_text=args.include_error_text)

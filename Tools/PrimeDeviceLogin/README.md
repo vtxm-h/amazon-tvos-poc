@@ -343,3 +343,14 @@ python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
 ```
 
 This mode repeats the existing HLS resource request and inspects the selected root playlist without following variant, audio or segment addresses. The report lists each advertised ordinary variant's resolution, peak aggregate bandwidth, average aggregate bandwidth and frame rate when present. I-frame-only entries are not ordinary video variants. The inventory is bounded to 256 entries; truncation is explicit. Missing or invalid attributes are omitted. Playlist addresses and opaque attributes are not included in the inventory. These are advertised metadata, not a measured playback quality or a guarantee of entitlement, license acceptance or device support. The Mac registration is separate from the physical tvOS registration. No request parameters, DRM settings, device profile or license handling are changed.
+
+### Playback-session correlation metadata comparison
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
+  --title "From Dusk Till Dawn [dt./OV]" \
+  --material Feature --watch-session-comparison \
+  --output "$HOME/Downloads/prime-watch-session-comparison.json"
+```
+
+ScriptGod's `StreamReporter` creates a local playback-session UUID, and `AmazonApiService.getPlaybackInfo` accepts it as an optional correlation parameter. This diagnostic repeats the existing certificate metadata request as a positive control. Only if the control confirms the known resources, it repeats that request with a fresh local correlation UUID. The UUID is not exported. The report compares recognized session field presence, schema completeness and the previously verified resource shapes. It does not interpret any returned session token as authorization, send playback reporting events, request a license or retrieve media playlists. A local correlation ID is not a server-issued handoff. A negative comparison is limited to the recognized fields and the observed responses.

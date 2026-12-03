@@ -151,6 +151,61 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                 self.assertNotIn(active.refresh_token, url + str(headers))
                 self.assertNotIn("License", query["desiredResources"][0])
 
+    def test_watch_session_comparison_changes_only_documented_correlation_parameter(self):
+        active = session()
+        baseline = resource_body()
+        baseline["fairPlayApplicationCertificate"] = {
+            "encodedApplicationCertificate": "fixture-private-certificate"
+        }
+        candidate = dict(baseline)
+        candidate["sessionization"] = {"sessionHandoffToken": "fixture-private-handoff"}
+        api = ScriptedAPI([(200, baseline), (200, candidate)])
+        with tempfile.TemporaryDirectory() as folder:
+            reports, comparison = probe.inspect_watch_session_comparison(
+                api, active, Path(folder) / "session.json", item())
+        self.assertEqual(len(api.requests), 2)
+        a = parse_qs(urlsplit(api.requests[0][2]).query)
+        b = parse_qs(urlsplit(api.requests[1][2]).query)
+        self.assertNotIn("userWatchSessionId", a)
+        self.assertEqual(set(b) - set(a), {"userWatchSessionId"})
+        correlation = b.pop("userWatchSessionId")[0]
+        self.assertEqual(a, b)
+        self.assertEqual(api.requests[0][-2:], api.requests[1][-2:])
+        self.assertEqual(api.requests[1][-1], b"")
+        self.assertEqual(comparison["result"], "recognized_session_metadata_changed")
+        self.assertFalse(comparison["control"]["handoff_nonempty_string_present"])
+        self.assertTrue(comparison["candidate"]["handoff_nonempty_string_present"])
+        self.assertEqual(comparison["candidate"]["recognized_session_fields"],
+                         ["$.sessionization", "$.sessionization.sessionHandoffToken"])
+        serialized = json.dumps([reports, comparison])
+        for private in (correlation, "fixture-private-certificate", "fixture-private-handoff",
+                        MASTER_URL, CATALOG_ID, active.access_token, active.refresh_token):
+            self.assertNotIn(private, serialized)
+        for report in reports:
+            self.assertEqual(report["hls"]["sample_scope"], "not_requested")
+
+    def test_watch_session_comparison_preserves_control_and_bounds_requests(self):
+        active = session()
+        baseline = resource_body()
+        baseline["fairPlayApplicationCertificate"] = {
+            "encodedApplicationCertificate": "fixture-private-certificate"
+        }
+        cases = [
+            ([(200, baseline), (200, baseline)], "no_recognized_session_metadata_change", 2),
+            ([(200, resource_body())], "control_not_confirmed", 1),
+            ([(200, baseline), (400, {"error": {}})], "candidate_resources_not_confirmed", 2),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            for responses, expected, count in cases:
+                with self.subTest(expected=expected):
+                    api = ScriptedAPI(responses)
+                    reports, comparison = probe.inspect_watch_session_comparison(
+                        api, active, Path(folder) / "session.json", item())
+                    self.assertEqual(comparison["result"], expected)
+                    self.assertEqual(comparison["candidate_sent"], count == 2)
+                    self.assertEqual(len(api.requests), count)
+                    self.assertEqual(len(reports), count)
+
     def test_native_detail_request_matches_existing_swift_detail_profile(self):
         active = session()
         url, headers = probe.build_detail_request(active, item())
