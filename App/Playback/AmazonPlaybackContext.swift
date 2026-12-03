@@ -113,13 +113,14 @@ private struct AmazonVODResources: Sendable {
     let certificate: Data
     let keyIdentifiers: Set<String>
 
-    // This is the nested VOD result shape read by the OpenFlix reference.
-    // It intentionally decodes just the media subset of an authorized response.
+    // Decode the media subset of either the nested VOD reference or the
+    // observed legacy device-resource response. The caller must still supply
+    // a matching authorized license transport.
     private struct Response: Decodable {
         let error: RejectedResource?
         let vodPlaybackUrls: ResultField<VOD>?
         let playbackUrls: LegacyURLs?
-        let fairPlayApplicationCertificate: ResultField<Certificate>?
+        let fairPlayApplicationCertificate: CertificateResource?
     }
 
     private struct ResultField<Value: Decodable>: Decodable {
@@ -139,6 +140,20 @@ private struct AmazonVODResources: Sendable {
 
     private struct Certificate: Decodable {
         let encodedApplicationCertificate: String?
+    }
+
+    private struct CertificateResource: Decodable {
+        let encodedApplicationCertificate: String?
+        let result: Certificate?
+        let error: RejectedResource?
+
+        func encoded() throws -> String? {
+            // Do not choose an arbitrary certificate if both schemas appear.
+            if encodedApplicationCertificate != nil && result != nil {
+                throw AmazonContextError.invalidCertificate
+            }
+            return encodedApplicationCertificate ?? result?.encodedApplicationCertificate
+        }
     }
 
     private struct URLs: Decodable {
@@ -216,7 +231,7 @@ private struct AmazonVODResources: Sendable {
         guard let rawURL = media.url, let url = URL(string: rawURL, encodingInvalidCharacters: false),
               PlaybackHTTP.isHTTPS(url), url.fragment == nil, url.pathExtension.lowercased() == "m3u8"
         else { throw AmazonContextError.invalidHLSURL }
-        guard let encoded = response.fairPlayApplicationCertificate?.result?.encodedApplicationCertificate,
+        guard let encoded = try response.fairPlayApplicationCertificate?.encoded(),
               encoded.utf8.count <= 90_000, let der = Data(base64Encoded: encoded),
               SecCertificateCreateWithData(nil, der as CFData) != nil
         else { throw AmazonContextError.invalidCertificate }

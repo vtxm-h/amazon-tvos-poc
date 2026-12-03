@@ -22,3 +22,18 @@ Der vorhandene Python-Helfer erhält deshalb einen expliziten Modus `--material 
 
 Ein erfolgreicher HTTP-Aufruf oder ein Feldname allein ersetzt weder ein gültiges Zertifikat noch einen vom Anbieter autorisierten Lizenztransport. Falls diese Antwort keine passende Ressource liefert, ist aus dem bisherigen Gerätevertrag kein weiterer konkreter FairPlay-Lizenzrequest ableitbar. Es werden dann nicht beliebig weitere Requestnamen, Geräteprofile oder Zertifikate ausprobiert.
 
+## Ergebnis des Mac-Zertifikatsreports und Parserkorrektur
+
+Am 03.12.2026 lieferte der Nutzer `prime-certificate-report.json` aus dem Feature-Zertifikatsmodus für **From Dusk Till Dawn [dt./OV]**. HTTP 200, HLS, sieben Wurzelfelder; das Antwortschema wurde nicht abgeschnitten. Gegenüber dem früheren Feature-Report mit sechs Wurzelfeldern ist `fairPlayApplicationCertificate` hinzugekommen. Die beobachtete Struktur lautet:
+
+- `fairPlayApplicationCertificate`: Objekt mit einem Feld.
+- `fairPlayApplicationCertificate.encodedApplicationCertificate`: String, 1656 Zeichen.
+- `playbackUrls.urlSets.{entry}.urls.manifest.fairplayKeyIds`: Array mit einem String (42 Zeichen).
+- Keine weiteren Zertifikats-/Lizenz-/Handoff-Felder im bereinigten Schema.
+
+Die zusätzliche Ressourcenanforderung funktioniert damit auf der separaten Mac-Geräteregistrierung. Der frühere Apple-TV-Test wertete nur die aus Safari bekannte verschachtelte Form `fairPlayApplicationCertificate.result.encodedApplicationCertificate` aus; die fehlende Anzeige ist kein Nachweis einer fehlenden Ressource. Der aktuelle Report exportiert keine Zertifikatsbytes, deshalb ist die Gültigkeit als DER-Zertifikat noch nicht live bestätigt.
+
+Der korrigierte Swift-Geräteparser und der bestehende Kontextparser unterstützen die direkte und die gewrappte Form. Zwei gleichzeitig gelieferte Zertifikatspfade werden nicht als eindeutiges Zertifikat akzeptiert. Die Geräteanzeige unterscheidet Feldpräsenz von struktureller DER-Lesbarkeit; die Konsolendiagnose bleibt bereinigt. Neue lokale Fixtures prüfen beide Formen, ungültige Daten und Mehrdeutigkeit. Die Kontextprüfung mit `SecCertificateCreateWithData` bleibt zwingend und prüft keine Vertrauenskette oder konkrete Wiedergabefreigabe.
+
+Der Mac-Report liefert keine Lizenzantwort und keine passende Lizenz-URL bzw. keinen belegten Handoff. Der vorhandene AVFoundation-Player und die erfolgreiche Trailer-Anbindung bleiben unverändert. Ein Hauptfilmstart benötigt weiterhin einen vom Anbieter autorisierten, zur Ressource und Sitzung gehörenden Lizenztransport; der Safari-Referenzweg darf nicht einfach mit der Geräte-Bearer-Sitzung gleichgesetzt werden.
+

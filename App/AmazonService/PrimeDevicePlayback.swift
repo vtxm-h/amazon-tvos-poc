@@ -1,4 +1,5 @@
 import Foundation
+import Security
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -62,6 +63,8 @@ struct PrimeDevicePlayback: Sendable {
         let hasFairPlayCertificate: Bool
         let hasFairPlayKeyIDs: Bool
         let hasSessionHandoff: Bool
+        // Structural DER decoding only, not a certificate trust or license check.
+        var certificateDERReadable: Bool? = nil
 
         /// Fixed vocabulary only: never includes server strings, URLs or token values.
         var diagnostic: String {
@@ -69,6 +72,7 @@ struct PrimeDevicePlayback: Sendable {
                 + " requested_profile=\(requestedProfile.rawValue)"
                 + " manifest=\(manifestFormat.rawValue) fairplay_certificate=\(hasFairPlayCertificate)"
                 + " fairplay_keys=\(hasFairPlayKeyIDs) session_handoff=\(hasSessionHandoff)"
+                + " certificate_der=\(certificateDERReadable.map { $0 ? "readable" : "invalid" } ?? "not_checked")"
         }
 
         var summary: String {
@@ -97,9 +101,12 @@ struct PrimeDevicePlayback: Sendable {
         }
 
         var details: String {
-            "HTTP \(httpStatus) · Format: \(manifestFormat.rawValue.uppercased())"
+            let certificateStatus = hasFairPlayCertificate
+                ? (certificateDERReadable == true ? "ja (DER)" : certificateDERReadable == false ? "ja (DER-Fehler)" : "ja")
+                : "nein"
+            return "HTTP \(httpStatus) · Format: \(manifestFormat.rawValue.uppercased())"
                 + " · Zertifikat angefordert: \(requestedProfile == .appleHLSCertificateExperiment ? "ja" : "nein")"
-                + " · FairPlay-Zertifikat: \(hasFairPlayCertificate ? "ja" : "nein")"
+                + " · FairPlay-Zertifikat: \(certificateStatus)"
                 + " · Schlüsselkennungen: \(hasFairPlayKeyIDs ? "ja" : "nein")"
                 + " · Sitzungshandoff: \(hasSessionHandoff ? "ja" : "nein")"
         }
@@ -251,7 +258,16 @@ struct PrimeDevicePlayback: Sendable {
         else if format != .none { outcome = .resourcesReturned }
         else { outcome = .unrecognizedResponse }
 
-        let certificate = (root["fairPlayApplicationCertificate"] as? [String: Any])?["result"] as? [String: Any]
+        // The measured CDP response contains the certificate directly; the
+        // earlier Safari response wraps the same field in a result object.
+        let certificateObject = root["fairPlayApplicationCertificate"] as? [String: Any]
+        let direct = nonempty(certificateObject?["encodedApplicationCertificate"])
+        let wrapped = nonempty((certificateObject?["result"] as? [String: Any])?["encodedApplicationCertificate"])
+        let encodedCertificate = direct != nil && wrapped != nil ? nil : (direct ?? wrapped)
+        let derReadable: Bool? = encodedCertificate.map { value in
+            guard value.utf8.count <= 90_000, let der = Data(base64Encoded: value) else { return false }
+            return SecCertificateCreateWithData(nil, der as CFData) != nil
+        }
         // The live GetPlaybackResources response uses the legacy dictionary URL-set
         // shape: playbackUrls.urlSets[defaultUrlSetId].urls.manifest.fairplayKeyIds.
         // Never borrow key identifiers from an unselected fallback CDN or another
@@ -266,11 +282,12 @@ struct PrimeDevicePlayback: Sendable {
         }
         let session = root["sessionization"] as? [String: Any]
         return Report(material: material, requestedProfile: profile, httpStatus: response.status, outcome: outcome, manifestFormat: format,
-            hasFairPlayCertificate: nonempty(certificate?["encodedApplicationCertificate"]) != nil,
+            hasFairPlayCertificate: encodedCertificate != nil,
             hasFairPlayKeyIDs: keyIDs.contains { key in
                 key.utf8.count <= 1_006 && key.count > 6 && key.prefix(6).lowercased() == "skd://"
             },
-            hasSessionHandoff: nonempty(session?["sessionHandoffToken"]) != nil)
+            hasSessionHandoff: nonempty(session?["sessionHandoffToken"]) != nil,
+            certificateDERReadable: derReadable)
     }
 
     private static func nonempty(_ value: Any?) -> String? {

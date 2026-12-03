@@ -13,11 +13,12 @@ enum PrimeDevicePlaybackChecks {
         try await certificateResourceRequestChangesOnlyDesiredResources()
         try await legacyAndAppleShapesRemainDiagnostic()
         try await legacyManifestKeysUseSelectedURLSetOnly()
+        try await directCertificateResourceIsRecognizedAndDecoded()
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
         try await trailerContextRequiresBoundPreview()
-        print("PASS 9 native Prime playback-resource checks with synthetic responses")
+        print("PASS 10 native Prime playback-resource checks with synthetic responses")
     }
 
     private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
@@ -212,6 +213,40 @@ enum PrimeDevicePlaybackChecks {
             for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSExperiment
         ) { try await malformed.send($0) }
         try require(!malformedReport.hasFairPlayKeyIDs, "non-SKD identifiers do not count as FairPlay keys")
+    }
+
+    private static func directCertificateResourceIsRecognizedAndDecoded() async throws {
+        // Public self-signed fixture shared in form with AmazonContextChecks.
+        // DER decoding does not verify a trusted FairPlay server or license.
+        let fixture = "MIIBOjCB4AIJAMwtEq1Pap29MAoGCCqGSM49BAMCMCUxIzAhBgNVBAMMGkZhaXJQbGF5UE9DIFBhcnNlciBGaXh0dXJlMB4XDTI2MTEyNzIxMjE1OFoXDTI2MTIwNzIxMjE1OFowJTEjMCEGA1UEAwwaRmFpclBsYXlQT0MgUGFyc2VyIEZpeHR1cmUwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARFTkys+fb1hUCUWYxPLET/1UvxCnn8B6BASAFcRw8CfwXdO7cKWvtZoGOfcl2VwHTnKlASWQzyj+EaIYHaOcL1MAoGCCqGSM49BAMCA0kAMEYCIQCxuiQy0LSQRPskgkM3kdgokUikRMJx6k41xa8FmiBXFwIhAKGuNrzvbTg6iSlbrC4xoOq6aS7wr+cpBr4V+2+X6Mav"
+        let media: [String: Any] = [
+            "defaultUrlSetId": "selected",
+            "urlSets": ["selected": ["urls": ["manifest": [
+                "url": "https://media.example.invalid/feature.m3u8?secret=synthetic",
+                "fairplayKeyIds": ["skd://synthetic-feature"]
+            ]]]]
+        ]
+        let cases: [([String: Any], Bool, Bool?)] = [
+            (["encodedApplicationCertificate": fixture], true, true),
+            (["result": ["encodedApplicationCertificate": fixture]], true, true),
+            (["encodedApplicationCertificate": "not-base64"], true, false),
+            (["encodedApplicationCertificate": "MAMCAQE="], true, false),
+            (["encodedApplicationCertificate": fixture,
+              "result": ["encodedApplicationCertificate": fixture]], false, nil),
+            ([:], false, nil)
+        ]
+        for (resource, present, readable) in cases {
+            let wire = try Wire(["playbackUrls": media, "fairPlayApplicationCertificate": resource])
+            let report = try await PrimeDevicePlayback().probe(
+                for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSCertificateExperiment
+            ) { try await wire.send($0) }
+            try require(report.outcome == .resourcesReturned && report.hasFairPlayKeyIDs
+                        && report.hasFairPlayCertificate == present && report.certificateDERReadable == readable,
+                        "certificate presence, ambiguity and DER readability are distinct")
+            try require(!report.diagnostic.contains(fixture) && !report.details.contains(fixture)
+                        && !report.diagnostic.contains("skd://") && !report.hasSessionHandoff,
+                        "certificate values, key identifiers and fabricated handoff stay out of diagnostics")
+        }
     }
 
     private static func resourceErrorsAndHTTPStatus() async throws {
