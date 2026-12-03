@@ -472,9 +472,152 @@ def _license_resource_observation(document):
     }
 
 
+# Explicitly opt-in, local error text, not a raw response dump. Unknown keys
+# cannot introduce additional output fields. Only known error containers and
+# human-readable message fields are visited.
+_ERROR_TEXT_FIELDS = (
+    "message", "Message", "errorMessage", "error_message", "description",
+    "errorDescription", "error_description", "reason", "detail", "details",
+    "error", "exceptionMessage",
+)
+_ERROR_CONTAINER_FIELDS = (
+    "error", "errors", "detail", "details", "cause", "exception",
+    "innerError", "innererror", "errorDetails", "errorDetail", "errorInfo",
+    "additionalInfo",
+)
+_ERROR_CODE_FIELDS = ("errorCode", "code", "errorType", "type", "__type")
+
+
+def _redact_error_text(value, private):
+    """Best-effort redaction before bounding text. Reports still need human review."""
+    if len(value) > 16_384:
+        return "[oversized error text omitted]", True, True
+    text = value
+    known = set()
+    for secret in private:
+        if isinstance(secret, str) and secret:
+            known.update((secret, urllib.parse.quote(secret, safe=""),
+                          urllib.parse.quote_plus(secret, safe=""),
+                          json.dumps(secret, ensure_ascii=False)[1:-1]))
+    for secret in sorted(known, key=len, reverse=True):
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    # Entire URI, not just its query: signed paths and SKD identifiers are opaque.
+    text = re.sub(r"""(?i)(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>"']+""", "[uri]", text)
+    text = re.sub(r"\b[\w.+%=-]+@[\w.-]+\.[A-Za-z]{2,}\b", "[email]", text)
+    text = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [redacted]", text)
+    # Named sensitive values can be short. Do not mask standalone parameter
+    # names, for example "Missing required parameter: ..." in server prose.
+    labels = (
+        r"authorization|cookie|set-cookie|password|passwd|secret|credential"
+        r"|(?:access|refresh|session|handoff|service|auth)[_-]?token"
+        r"|device[_-]?id|customer[_-]?id|account[_-]?id|profile[_-]?id"
+        r"|signature|sig|spc|ckc|(?:fairplay|license|widevine2)?[_-]?challenge"
+        r"|(?:fairplay|widevine2)?[_-]?license|content[_-]?key"
+        r"|key[_-]?id|encodedApplicationCertificate|certificate"
+    )
+    text = re.sub(
+        rf"""(?i)\b({labels})["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}}\]]+)""",
+        lambda m: m.group(1) + "=[redacted]", text,
+    )
+    text = re.sub(r"(?i)\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b",
+                  "[identifier]", text)
+    text = re.sub(r"\b\d{6,}\b", "[number]", text)
+    text = re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9_+./%=-]{40,}(?![A-Za-z0-9])",
+                  "[opaque value]", text)
+    # Strip non-printing characters and normalize whitespace; never emit
+    # control sequences or raw structured payloads.
+    text = "".join(ch if ch.isprintable() else " " for ch in text)
+    text = " ".join(text.split())
+    truncated = len(text) > 600
+    return text[:600], text != " ".join(value.split()), truncated
+
+
+def _license_error_details(document, private):
+    """Extract bounded original error excerpts from the three known error roots."""
+    root = document if isinstance(document, dict) else {}
+    errors = root.get("errorsByResource")
+    errors = errors if isinstance(errors, dict) else {}
+    license_obj = root.get("fairPlayLicense")
+    license_obj = license_obj if isinstance(license_obj, dict) else {}
+    sources = (
+        ("error", root.get("error")),
+        ("errorsByResource.FairPlayLicense", errors.get("FairPlayLicense")),
+        ("errorsByResource.fairPlayLicense", errors.get("fairPlayLicense")),
+        ("fairPlayLicense.error", license_obj.get("error")),
+    )
+    entries, seen = [], set()
+    roots = [source for source, value in sources if value is not None]
+    stack = [(source, value, 0) for source, value in reversed(sources) if value is not None]
+    visited = 0
+    omitted = 0
+    limits = False
+
+    def add(path, value):
+        nonlocal limits
+        if not isinstance(value, str) or not value.strip():
+            return
+        text, redacted, truncated = _redact_error_text(value, private)
+        if not text:
+            return
+        identity = (path, text)
+        if identity in seen:
+            return
+        if len(entries) >= 16:
+            limits = True
+            return
+        seen.add(identity)
+        entries.append({"field": path, "text": text,
+                        "redacted": redacted, "truncated": truncated})
+
+    while stack and visited < 128:
+        path, value, depth = stack.pop()
+        visited += 1
+        if isinstance(value, str):
+            add(path, value)
+        elif isinstance(value, dict):
+            for field in _ERROR_CODE_FIELDS:
+                candidate = value.get(field)
+                # Retain short, structured error names, not arbitrary IDs.
+                if isinstance(candidate, str) and re.fullmatch(
+                    r"(?:PRS\.[A-Za-z][A-Za-z0-9_.-]{0,79}|[A-Za-z][A-Za-z0-9_.-]{0,59}(?:Error|Exception))",
+                    candidate,
+                ):
+                    add(path + "." + field, candidate)
+            for field in _ERROR_TEXT_FIELDS:
+                if isinstance(value.get(field), str):
+                    add(path + "." + field, value[field])
+            omitted += sum(1 for field in value if field not in
+                           _ERROR_TEXT_FIELDS + _ERROR_CONTAINER_FIELDS + _ERROR_CODE_FIELDS)
+            children = [(path + "." + field, value[field], depth + 1)
+                        for field in _ERROR_CONTAINER_FIELDS
+                        if isinstance(value.get(field), (dict, list))]
+            if depth < 5:
+                stack.extend(reversed(children))
+            elif children:
+                limits = True
+        elif isinstance(value, list):
+            if depth < 5:
+                if len(value) > 16:
+                    limits = True
+                stack.extend(reversed([(path + "[]", item, depth + 1) for item in value[:16]]))
+            elif value:
+                limits = True
+    if stack:
+        limits = True
+    return {
+        "scope": "local_redacted_error_excerpts",
+        "review_before_sharing": True,
+        "error_roots": roots,
+        "entries": entries,
+        "uninspected_fields": omitted,
+        "limits_reached": limits,
+    }
+
+
 def inspect_material(api, media, session, session_path, item, material, *,
                      certificate_resource=False, license_resource_probe=False,
-                     license_resource_comparison=False):
+                     license_resource_comparison=False, include_error_text=False):
     license_check = license_resource_probe or license_resource_comparison
     report = {
         "material": material,
@@ -514,6 +657,11 @@ def inspect_material(api, media, session, session_path, item, material, *,
             # decode, persist, export or pass its contents to a media player.
             observation = _license_resource_observation(document)
             report["resources"]["license_resource_observation"] = observation
+            if include_error_text:
+                # The ordinary shareable report remains fixed-vocabulary.
+                # This opt-in extension never visits license payload fields.
+                report["resources"]["error_details"] = _license_error_details(
+                    document, private + [url])
             if not 200 <= response.status < 300:
                 report["result"] = "resource_http_error"
             elif observation["service_error_present"]:
@@ -572,7 +720,7 @@ def inspect_material(api, media, session, session_path, item, material, *,
     return report
 
 
-def inspect_license_comparison(api, session, session_path, item):
+def inspect_license_comparison(api, session, session_path, item, *, include_error_text=False):
     """One positive control and, only if healthy, one additional-resource request."""
     control = inspect_material(api, None, session, session_path, item, "Feature",
                                certificate_resource=True)
@@ -590,7 +738,7 @@ def inspect_license_comparison(api, session, session_path, item):
     if not healthy:
         return reports, {"result": "control_not_confirmed", "candidate_sent": False}
     candidate = inspect_material(api, None, session, session_path, item, "Feature",
-                                 license_resource_comparison=True)
+                                 license_resource_comparison=True, include_error_text=include_error_text)
     reports.append(candidate)
     observed = candidate["resources"].get("resource_availability", {})
     license_result = candidate["resources"].get("license_resource_observation", {})
@@ -661,12 +809,16 @@ def main(argv=None):
                       help="Probe recognition of the hypothesized FairPlayLicense resource without a challenge.")
     mode.add_argument("--license-resource-comparison", action="store_true",
                       help="Compare the verified certificate request with the same request plus FairPlayLicense.")
+    parser.add_argument("--include-error-text", action="store_true",
+                        help="Include bounded, redacted server error excerpts in the local report. Review before sharing.")
     parser.add_argument("--session", type=Path, default=login.default_session_path())
     parser.add_argument("--library", type=Path, help="Vorhandener library.json-Export neben der Sitzungsdatei.")
     parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/prime-playback-report.json")
     args = parser.parse_args(argv)
     if (args.certificate_resource or args.license_resource_probe or args.license_resource_comparison) and args.material != "Feature":
         parser.error("resource diagnostic modes require --material Feature")
+    if args.include_error_text and not (args.license_resource_probe or args.license_resource_comparison):
+        parser.error("--include-error-text requires a license resource diagnostic mode")
     library_path = args.library or args.session.parent / "library.json"
     try:
         _title(args.title)
@@ -694,7 +846,8 @@ def main(argv=None):
             "materials": [],
         }
         if args.license_resource_comparison:
-            reports, comparison = inspect_license_comparison(api, session, args.session, item)
+            reports, comparison = inspect_license_comparison(
+                api, session, args.session, item, include_error_text=args.include_error_text)
             document["materials"] = reports
             document["comparison"] = comparison
             login.report("license_resource_comparison", result=comparison["result"])
@@ -704,7 +857,8 @@ def main(argv=None):
             for material in materials:
                 result = inspect_material(api, media, session, args.session, item, material,
                                           certificate_resource=args.certificate_resource,
-                                          license_resource_probe=args.license_resource_probe)
+                                          license_resource_probe=args.license_resource_probe,
+                                          include_error_text=args.include_error_text)
                 document["materials"].append(result)
                 login.report("playback_inspect", material=material, result=result["result"],
                              http=result["resources"]["http_status"])

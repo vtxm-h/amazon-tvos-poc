@@ -288,6 +288,78 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                                   "fixture-private-code", "fixture-private-opaque-response"):
                         self.assertNotIn(value, serialized)
 
+    def test_error_text_is_opt_in_and_limited_to_redacted_error_fields(self):
+        active = session()
+        actual_message = "The requested resource cannot be processed."
+        payload = {
+            "errorsByResource": {"FairPlayLicense": {
+                "errorCode": "PRS.InvalidRequest",
+                "message": actual_message,
+                "details": [{
+                    "reason": "A mandatory request field is absent.",
+                    "errorMessage": (
+                        f"URL {MASTER_URL} Bearer {active.access_token} "
+                        f"deviceID={active.device_id} {active.refresh_token} "
+                        f"{CATALOG_ID} user@example.invalid "
+                        "cookie=short-secret signature='another-secret' "
+                        "spc=short-spc https://example.invalid/path?secret=123 "
+                        "skd://synthetic-private-key 123456789"
+                    ),
+                    "license": {"message": "opaque-license-secret"},
+                    "sessionHandoffToken": "never-export-this-value",
+                }],
+            }},
+            "fairPlayLicense": {"license": "opaque-license-body", "message": "not-an-error"},
+            "unrelated": {"error": {"message": "unrelated-private-message"}},
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            for enabled in (False, True):
+                api = ScriptedAPI([(200, payload)])
+                media = ScriptedMedia({})
+                result = probe.inspect_material(
+                    api, media, active, Path(folder) / "session.json", item(), "Feature",
+                    license_resource_probe=True, include_error_text=enabled)
+                self.assertEqual(len(api.requests), 1)
+                self.assertEqual(api.requests[0][-1], b"")
+                self.assertEqual(media.requests, [])
+                serialized = json.dumps(result)
+                resources = result["resources"]
+                if enabled:
+                    details = resources["error_details"]
+                    self.assertTrue(details["review_before_sharing"])
+                    texts = [entry["text"] for entry in details["entries"]]
+                    self.assertIn(actual_message, texts)
+                    self.assertIn("A mandatory request field is absent.", texts)
+                    self.assertIn("PRS.InvalidRequest", texts)
+                    self.assertTrue(any(entry["redacted"] for entry in details["entries"]))
+                    self.assertGreaterEqual(details["uninspected_fields"], 2)
+                else:
+                    self.assertNotIn("error_details", resources)
+                    self.assertNotIn(actual_message, serialized)
+                for secret in (MASTER_URL, active.access_token, active.refresh_token,
+                               active.device_id, CATALOG_ID, "user@example.invalid",
+                               "short-secret", "another-secret", "short-spc",
+                               "synthetic-private-key", "123456789",
+                               "opaque-license-body", "opaque-license-secret",
+                               "never-export-this-value", "unrelated-private-message",
+                               "not-an-error"):
+                    self.assertNotIn(secret, serialized)
+
+    def test_error_text_limits_and_unknown_roots(self):
+        payload = {"error": {
+            "message": "A " * 400,
+            "details": [{"message": f"Error number {i}"} for i in range(40)],
+            "description": "x" * 17_000,
+            "unknown": {"message": "never-walk-unknown-container"},
+        }}
+        details = probe._license_error_details(payload, [])
+        self.assertTrue(details["limits_reached"])
+        self.assertLessEqual(len(details["entries"]), 16)
+        self.assertTrue(any(entry["truncated"] for entry in details["entries"]))
+        self.assertTrue(all(len(entry["text"]) <= 600 for entry in details["entries"]))
+        self.assertNotIn("never-walk-unknown-container", json.dumps(details))
+        self.assertIn("[oversized error text omitted]", json.dumps(details))
+
     def test_license_resource_probe_cli_never_initializes_media_transport(self):
         active = session()
         api = ScriptedAPI([
@@ -314,6 +386,37 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
             self.assertEqual(len(api.requests), 2)
             self.assertEqual(api.requests[-1][-1], b"")
             self.assertEqual(parse_qs(urlsplit(api.requests[-1][2]).query)["desiredResources"], ["FairPlayLicense"])
+
+    def test_error_text_cli_does_not_print_messages_or_fetch_media(self):
+        active = session()
+        message = "The request is invalid."
+        api = ScriptedAPI([
+            (200, {"territoryConfig": {"avMarketplace": login.MARKETPLACE_DE}}),
+            (200, {"errorsByResource": {"FairPlayLicense": {
+                "errorCode": "PRS.InvalidRequest", "message": message,
+            }}}),
+        ])
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "session.json"
+            library_path = Path(folder) / "library.json"
+            report_path = Path(folder) / "error-details.json"
+            login.save_session(session_path, active)
+            library_path.write_text(json.dumps(library(item())), encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(probe.login, "Transport", return_value=api), \
+                    patch.object(probe, "MediaTransport", side_effect=AssertionError("unexpected media transport")), \
+                    contextlib.redirect_stdout(output):
+                result = probe.main(["--title", TITLE, "--material", "Feature",
+                                     "--license-resource-probe", "--include-error-text",
+                                     "--session", str(session_path), "--library", str(library_path),
+                                     "--output", str(report_path)])
+            self.assertEqual(result, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(api.requests), 2)
+            self.assertEqual(api.requests[-1][-1], b"")
+            self.assertEqual(parse_qs(urlsplit(api.requests[-1][2]).query)["desiredResources"], ["FairPlayLicense"])
+            self.assertIn(message, json.dumps(report["materials"][0]["resources"]["error_details"]))
+            self.assertNotIn(message, output.getvalue())
 
     def test_license_comparison_appends_only_one_resource_to_confirmed_control(self):
         active = session()
