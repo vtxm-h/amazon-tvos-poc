@@ -307,9 +307,41 @@ actor AmazonServiceClient: LibraryRepository, PrimeCatalogSource {
             }) == true
     }
 
+    struct PurchasedFeatureSelection: Sendable {
+        let selection: LibraryPlaybackSelection
+        fileprivate let sessionID: UUID
+    }
+
+    func bindPurchasedFeature(_ selection: LibraryPlaybackSelection) throws -> PurchasedFeatureSelection {
+        let (id, _) = try activePrime()
+        guard selection.source.kind == .amazonService, selection.media == .movie else {
+            throw AmazonServiceError.noPlaybackIdentifier
+        }
+        return PurchasedFeatureSelection(selection: selection, sessionID: id)
+    }
+
+    @MainActor
+    func purchasedPlaybackSessions(for feature: PurchasedFeatureSelection) -> TitlePlaybackSession<LibraryPlaybackSelection> {
+        TitlePlaybackSession(accepts: { $0 == feature.selection }) { [self] request in
+            let context = try await playbackContext(for: feature)
+            return .init(request: request, context: context)
+        }
+    }
+
     func playbackContext(for title: LibraryPlaybackSelection) async throws -> PlaybackContext {
+        try await playbackContext(for: title, allowsPrimeOffers: true, boundSession: nil)
+    }
+
+    func playbackContext(for feature: PurchasedFeatureSelection) async throws -> PlaybackContext {
+        try await playbackContext(for: feature.selection, allowsPrimeOffers: false, boundSession: feature.sessionID)
+    }
+
+    private func playbackContext(
+        for title: LibraryPlaybackSelection, allowsPrimeOffers: Bool, boundSession: UUID?
+    ) async throws -> PlaybackContext {
         do {
             let (id, session) = try activePrime()
+            if let boundSession, id != boundSession { throw CancellationError() }
             guard title.source.kind == .amazonService else { throw AmazonServiceError.noPlaybackIdentifier }
             let candidates = title.providerIDs.filter { $0.marketplace == market.id.rawValue }
             let gtis = Set(candidates.filter { $0.namespace == .gti }.map(\.value))
@@ -324,7 +356,7 @@ actor AmazonServiceClient: LibraryRepository, PrimeCatalogSource {
             let select = AmazonPlaybackSelection(title: identifier, marketplaceID: market.id.rawValue,
                                                  profileID: session.profileID)
             let context = try await AmazonPlaybackContextProvider(
-                selection: select, allowsPrimeOffers: true
+                selection: select, allowsPrimeOffers: allowsPrimeOffers
             ) { choice in
                 try await self.perform(id) {
                     let issued = try await session.playback(for: choice)
@@ -340,7 +372,12 @@ actor AmazonServiceClient: LibraryRepository, PrimeCatalogSource {
                     certificate: fairPlay.certificate, contentIdentifier: fairPlay.contentIdentifier,
                     licenseTransport: SessionLicense(client: self, id: id, underlying: fairPlay.licenseTransport)
                 ),
-                probeManifestBeforePlayback: context.probeManifestBeforePlayback
+                probeManifestBeforePlayback: context.probeManifestBeforePlayback,
+                validateForPlayback: {
+                    try await self.perform(id) {
+                        if let validate = context.validateForPlayback { try await validate() }
+                    }
+                }
             )
         } catch AmazonServiceError.serviceUnavailable {
             throw PlaybackPreparationError(stage: .amazonAccount, cause: AmazonContextError.authorizationRequired)

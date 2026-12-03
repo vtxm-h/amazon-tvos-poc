@@ -22,10 +22,13 @@ final class NativeVideoPlayer: ObservableObject {
     private let startupLimit: Duration
     private var runID = UUID()
     private var requiresPresentation = false
+    private var playbackRequested = false
+    private var didPreroll = false
     private var asset: AVURLAsset?
     private var keySession: AVContentKeySession?
     private var keyHandler: FairPlayKeyHandler?
     private var preparation: Task<Void, Never>?
+    private var validateForPlayback: (@Sendable () async throws -> Void)?
     private var startupDeadline: Task<Void, Never>?
     private var observations: [NSKeyValueObservation] = []
     private var notifications: [NSObjectProtocol] = []
@@ -46,12 +49,39 @@ final class NativeVideoPlayer: ObservableObject {
     }
 
     func start(using provider: any PlaybackContextProvider, requiresPresentation: Bool = false) {
+        begin(using: provider, requiresPresentation: requiresPresentation, playbackRequested: true)
+    }
+
+    func prepare(using provider: any PlaybackContextProvider) {
+        begin(using: provider, requiresPresentation: true, playbackRequested: false)
+    }
+
+    var isPreparingBeforePlay: Bool {
+        !playbackRequested && startupStage != nil
+    }
+
+    @discardableResult
+    func playPrepared() -> Bool {
+        guard startupStage != nil || player.currentItem != nil else { return false }
+        guard !playbackRequested else { return true }
+        playbackRequested = true
+        watchStartupDeadline(id: runID)
+        if player.currentItem?.status == .readyToPlay {
+            presentOrStartPlayback(id: runID)
+        }
+        return true
+    }
+
+    private func begin(
+        using provider: any PlaybackContextProvider, requiresPresentation: Bool, playbackRequested: Bool
+    ) {
         stop()
         if player.status == .failed { player = AVPlayer() }
         let id = runID
         let diagnostics = PlaybackDiagnostics()
         self.diagnostics = diagnostics
         self.requiresPresentation = requiresPresentation
+        self.playbackRequested = playbackRequested
         issue = nil
         startupStage = .context
         diagnostics.record(.playbackSelected)
@@ -86,6 +116,7 @@ final class NativeVideoPlayer: ObservableObject {
     }
 
     private func watchStartupDeadline(id: UUID) {
+        startupDeadline?.cancel()
         startupDeadline = Task { [weak self, startupLimit] in
             do { try await Task.sleep(for: startupLimit) }
             catch { return }
@@ -133,6 +164,7 @@ final class NativeVideoPlayer: ObservableObject {
             return
         }
         #endif
+        validateForPlayback = context.validateForPlayback
         startupStage = .item
         diagnostics.record(.assetLoading, stage: .item)
         let asset = AVURLAsset(url: context.manifestURL)
@@ -162,9 +194,47 @@ final class NativeVideoPlayer: ObservableObject {
         stop()
     }
 
+    private func presentOrStartPlayback(id: UUID) {
+        if requiresPresentation {
+            startupStage = .presentation
+            diagnostics.record(.presentationRequested, stage: .presentation)
+            presentation = PlaybackPresentation(id: id)
+        } else {
+            requestPlaybackStart()
+        }
+    }
+
+    private func prerollIfReady() {
+        guard !playbackRequested, !didPreroll, keySession != nil,
+              player.status == .readyToPlay, player.currentItem?.status == .readyToPlay,
+              player.rate == 0 else { return }
+        didPreroll = true
+        player.preroll(atRate: 1, completionHandler: nil)
+    }
+
     private func requestPlaybackStart() {
         guard player.currentItem?.status == .readyToPlay else { return }
         startupStage = .autoplay
+        guard let validateForPlayback else {
+            playCurrentItem()
+            return
+        }
+        let id = runID
+        preparation = Task { [weak self] in
+            do {
+                try await validateForPlayback()
+                try Task.checkCancellation()
+                guard let self, self.runID == id else { return }
+                self.preparation = nil
+                self.playCurrentItem()
+            } catch {
+                guard !Task.isCancelled, let self, self.runID == id else { return }
+                self.fail(error, at: .context)
+            }
+        }
+    }
+
+    private func playCurrentItem() {
         diagnostics.record(.playbackStartRequested, stage: .autoplay, player.timeControlStatus.rawValue)
         player.play()
     }
@@ -176,6 +246,7 @@ final class NativeVideoPlayer: ObservableObject {
         finishStartup()
         preparation?.cancel()
         preparation = nil
+        validateForPlayback = nil
         formatSample?.cancel()
         formatSample = nil
         observations.removeAll()
@@ -184,6 +255,7 @@ final class NativeVideoPlayer: ObservableObject {
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         keyHandler?.close()
+        if didPreroll { player.cancelPendingPrerolls() }
         player.pause()
         player.replaceCurrentItem(with: nil)
         if let asset { keySession?.removeContentKeyRecipient(asset) }
@@ -201,6 +273,8 @@ final class NativeVideoPlayer: ObservableObject {
         lastRate = 0
         hasEnteredPlaying = false
         playbackBegan = false
+        playbackRequested = false
+        didPreroll = false
         progress.reset()
         if wasActive {
             diagnostics.record(.cleanupCompleted)
@@ -228,10 +302,14 @@ final class NativeVideoPlayer: ObservableObject {
                 Task { @MainActor in self?.timeStatus(status, waitingReason: reason, id: id) }
             },
             player.observe(\.status, options: [.initial, .new]) { [weak self] player, change in
-                guard (change.newValue ?? player.status) == .failed else { return }
+                let status = change.newValue ?? player.status
                 Task { @MainActor in
                     guard let self, self.runID == id else { return }
-                    self.fail(player.error ?? PlaybackInputError.mediaFailed, at: .player)
+                    if status == .failed {
+                        self.fail(player.error ?? PlaybackInputError.mediaFailed, at: .player)
+                    } else if status == .readyToPlay {
+                        self.prerollIfReady()
+                    }
                 }
             },
             item.observe(\.presentationSize, options: [.new]) { [weak self] _, _ in
@@ -288,12 +366,11 @@ final class NativeVideoPlayer: ObservableObject {
             videoDimensions(id: id)
             sampleMediaFormats(id: id)
             guard startupStage == .item else { return }
-            if requiresPresentation {
-                startupStage = .presentation
-                diagnostics.record(.presentationRequested, stage: .presentation)
-                presentation = PlaybackPresentation(id: id)
+            if playbackRequested {
+                presentOrStartPlayback(id: id)
             } else {
-                requestPlaybackStart()
+                finishStartup()
+                prerollIfReady()
             }
         case .failed:
             fail(item.error ?? PlaybackInputError.mediaFailed, at: startupStage == nil ? .player : .item)

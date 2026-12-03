@@ -1,5 +1,26 @@
 import SwiftUI
 
+@MainActor
+struct AuthorizedDoloresLibrary: View {
+    private let client: AmazonServiceClient
+    @State private var playbackSessions: TitlePlaybackSession<LibraryPlaybackSelection>
+
+    // The authorized integration supplies the exact purchase selection from this client's catalog.
+    init(client: AmazonServiceClient, feature: AmazonServiceClient.PurchasedFeatureSelection) {
+        self.client = client
+        _playbackSessions = State(initialValue: client.purchasedPlaybackSessions(for: feature))
+    }
+
+    var body: some View {
+        LibraryView(
+            repository: client, primeSource: client,
+            provider: AmazonMarket.provider, marketplace: client.market.id,
+            playbackSessions: playbackSessions,
+            repositoryLabel: "Amazon.de · Kaufbibliothek"
+        )
+    }
+}
+
 enum LibraryRoute: Hashable {
     case title(LibraryID)
     case prime(PrimeContentID, child: LibraryID? = nil)

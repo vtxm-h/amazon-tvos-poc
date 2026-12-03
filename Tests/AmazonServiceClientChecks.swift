@@ -7,7 +7,8 @@ enum AmazonServiceClientChecks {
         try await cancelNativeSignIn()
         try await onlyAnAuthorizedBoundSessionLoads()
         try await libraryDetailAndPlaybackShareSession()
-        print("PASS 5 integrierte Amazon-Client-Prüfungen mit isolierten Testdaten")
+        try await purchasedFeatureStaysBoundToTitleSessionAndIdentifier()
+        print("PASS 6 integrierte Amazon-Client-Prüfungen mit isolierten Testdaten")
     }
 
     private static let clientID = "fixture-own-client"
@@ -106,18 +107,91 @@ enum AmazonServiceClientChecks {
         let contextA = try await client.playbackContext(for: selectedA)
         let contextB = try await client.playbackContext(for: selectedB)
         guard contextA.manifestURL != contextB.manifestURL,
-              let license = contextB.fairPlay?.licenseTransport,
+              let fairPlay = contextB.fairPlay,
               await prime.calls.suffix(4) == ["catalog", "details", "playback:a", "playback:b"]
         else { throw Failure(code: 12) }
-        let response = try await license.license(for: Data([1]), contentIdentifier: Data([2]))
+        let license = fairPlay.licenseTransport
+        let identifier = try fairPlay.contentIdentifier("skd://fixture-key-b:opaque")
+        do {
+            _ = try await license.license(for: Data([1]), contentIdentifier: Data([2]))
+            throw Failure(code: 21)
+        } catch let error as PlaybackInputError where error.errorCode == PlaybackInputError.invalidKeyIdentifier.errorCode {}
+
+        let response = try await license.license(for: Data([1]), contentIdentifier: identifier)
         guard response.httpStatus == 200 else { throw Failure(code: 13) }
 
         await client.signOut()
         do {
-            _ = try await license.license(for: Data([1]), contentIdentifier: Data([2]))
+            try await contextB.validateForPlayback?()
+            throw Failure(code: 22)
+        } catch is CancellationError {}
+        do {
+            _ = try await license.license(for: Data([1]), contentIdentifier: identifier)
             throw Failure(code: 14)
         } catch is CancellationError {}
         guard await prime.calls.filter({ $0 == "license" }).count == 1 else { throw Failure(code: 15) }
+    }
+
+    @MainActor
+    private static func purchasedFeatureStaysBoundToTitleSessionAndIdentifier() async throws {
+        let prime = FixturePrime(customerID: accountID, market: .germany)
+        let store = CredentialFixture(oldRefresh)
+        let client = AmazonServiceClient(clientID: clientID, login: login(FixtureLogin(allowRefresh: true)),
+                                         credentials: store.clientStore) { _, _ in prime }
+        await client.restore()
+        let library = try await client.load()
+        // A is the synthetic purchase under test; B is a different Prime offer.
+        guard let purchased = library.playbackSelection(for: LibraryID("a")),
+              let other = library.playbackSelection(for: LibraryID("b")) else { throw Failure(code: 23) }
+        let feature = try await client.bindPurchasedFeature(purchased)
+        let sessions = client.purchasedPlaybackSessions(for: feature)
+        guard sessions.accepts(purchased), !sessions.accepts(other) else { throw Failure(code: 24) }
+        do {
+            _ = try await sessions.select(other).playbackContext()
+            throw Failure(code: 25)
+        } catch let error as PlaybackInputError where error.errorCode == PlaybackInputError.mismatchedContext.errorCode {}
+        guard await prime.calls == ["purchases:start", "purchases:next"] else { throw Failure(code: 26) }
+
+        let context = try await sessions.select(purchased).playbackContext()
+        let otherContext = try await client.playbackContext(for: other)
+        guard let fairPlay = context.fairPlay, let otherFairPlay = otherContext.fairPlay,
+              let validate = context.validateForPlayback else { throw Failure(code: 27) }
+        try await validate()
+        let identifier = try fairPlay.contentIdentifier("skd://fixture-key-a:opaque")
+        let otherIdentifier = try otherFairPlay.contentIdentifier("skd://fixture-key-b:opaque")
+        do {
+            _ = try await fairPlay.licenseTransport.license(for: Data([1]), contentIdentifier: otherIdentifier)
+            throw Failure(code: 28)
+        } catch let error as PlaybackInputError where error.errorCode == PlaybackInputError.invalidKeyIdentifier.errorCode {}
+        _ = try await fairPlay.licenseTransport.license(for: Data([1]), contentIdentifier: identifier)
+        guard await prime.calls.filter({ $0 == "license" }).count == 1 else { throw Failure(code: 29) }
+
+        let otherFeature = try await client.bindPurchasedFeature(other)
+        do {
+            _ = try await client.playbackContext(for: otherFeature)
+            throw Failure(code: 30)
+        } catch let error as PlaybackPreparationError {
+            guard error.cause as? AmazonContextError == .purchaseNotConfirmed else { throw error }
+        }
+
+        await client.signOut()
+        try store.clientStore.save(oldRefresh)
+        await client.restore()
+        guard await client.status == .serviceAuthorized else { throw Failure(code: 31) }
+        let calls = await prime.calls
+        do {
+            _ = try await client.playbackContext(for: feature)
+            throw Failure(code: 32)
+        } catch is CancellationError {}
+        do {
+            try await validate()
+            throw Failure(code: 33)
+        } catch is CancellationError {}
+        do {
+            _ = try await fairPlay.licenseTransport.license(for: Data([1]), contentIdentifier: identifier)
+            throw Failure(code: 34)
+        } catch is CancellationError {}
+        guard await prime.calls == calls else { throw Failure(code: 35) }
     }
 
     private static func login(_ wire: FixtureLogin) -> LoginWithAmazon {
@@ -205,7 +279,8 @@ enum AmazonServiceClientChecks {
             calls.append("playback:" + value)
             return .init(selection: selection, entitlement: value == "a" ? .purchased : .includedWithPrime,
                          isFeature: true, expiresAt: expiresAt,
-                         resources: try AmazonContextChecks.fixture(manifest: "https://example.invalid/\(value).m3u8"),
+                         resources: try AmazonContextChecks.fixture(manifest: "https://example.invalid/\(value).m3u8",
+                                                                    key: "skd://fixture-key-\(value):opaque"),
                          contentIdentifier: { Data($0.utf8) }, licenseTransport: TestLicense(owner: self))
         }
 

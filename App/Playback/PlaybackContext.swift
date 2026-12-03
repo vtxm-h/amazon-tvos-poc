@@ -4,11 +4,14 @@ struct PlaybackContext: Sendable {
     let manifestURL: URL
     let fairPlay: FairPlayConfiguration?
     let probeManifestBeforePlayback: Bool
+    let validateForPlayback: (@Sendable () async throws -> Void)?
 
-    init(manifestURL: URL, fairPlay: FairPlayConfiguration?, probeManifestBeforePlayback: Bool = false) {
+    init(manifestURL: URL, fairPlay: FairPlayConfiguration?, probeManifestBeforePlayback: Bool = false,
+         validateForPlayback: (@Sendable () async throws -> Void)? = nil) {
         self.manifestURL = manifestURL
         self.fairPlay = fairPlay
         self.probeManifestBeforePlayback = probeManifestBeforePlayback
+        self.validateForPlayback = validateForPlayback
     }
 }
 

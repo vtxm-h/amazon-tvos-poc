@@ -88,16 +88,27 @@ struct AmazonPlaybackContextProvider: PlaybackContextProvider {
             guard issued.isFeature else { throw AmazonContextError.featureNotConfirmed }
             if let expiry = issued.expiresAt, expiry <= Date.now { throw AmazonContextError.expired }
             let media = try AmazonVODResources.parse(issued.resources, for: selection.title)
+            let identifiers = try Dictionary(uniqueKeysWithValues: media.keyIdentifiers.map { uri in
+                let identifier = try issued.contentIdentifier(uri)
+                guard !identifier.isEmpty else { throw AmazonContextError.missingKeyIdentifiers }
+                return (uri, identifier)
+            })
             let fairPlay = FairPlayConfiguration(
                 certificate: media.certificate,
-                contentIdentifier: { [keys = media.keyIdentifiers, map = issued.contentIdentifier] uri in
-                    guard keys.contains(uri) else { throw PlaybackInputError.invalidKeyIdentifier }
-                    return try map(uri)
+                contentIdentifier: { uri in
+                    guard let identifier = identifiers[uri] else { throw PlaybackInputError.invalidKeyIdentifier }
+                    return identifier
                 },
-                licenseTransport: CheckedLicenseTransport(underlying: issued.licenseTransport)
+                licenseTransport: CheckedLicenseTransport(
+                    underlying: issued.licenseTransport, allowedIdentifiers: Set(identifiers.values)
+                )
             )
             // Let AVFoundation make the first request for a potentially single-use URL.
-            return PlaybackContext(manifestURL: media.url, fairPlay: fairPlay)
+            return PlaybackContext(manifestURL: media.url, fairPlay: fairPlay, validateForPlayback: {
+                if let expiry = issued.expiresAt, expiry <= Date.now {
+                    throw AmazonContextError.expired
+                }
+            })
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -108,8 +119,10 @@ struct AmazonPlaybackContextProvider: PlaybackContextProvider {
 
     private struct CheckedLicenseTransport: LicenseTransport {
         let underlying: any LicenseTransport
+        let allowedIdentifiers: Set<Data>
 
         func license(for spc: Data, contentIdentifier: Data) async throws -> LicenseResponse {
+            guard allowedIdentifiers.contains(contentIdentifier) else { throw PlaybackInputError.invalidKeyIdentifier }
             let response = try await underlying.license(for: spc, contentIdentifier: contentIdentifier)
             if let status = response.httpStatus, !(200..<300).contains(status) {
                 throw PlaybackInputError.httpStatus(status)

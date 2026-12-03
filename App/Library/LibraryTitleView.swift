@@ -169,7 +169,7 @@ struct LibraryTitleView: View {
                 if !Task.isCancelled, resourceRequest == request { resourceCheckFailed = true }
             }
         }
-        .onChange(of: title.id) {
+        .onChange(of: title.id, initial: true) {
             activePlayback?.close()
             activePlayback = nil
             activeTrailer?.close()
@@ -180,6 +180,12 @@ struct LibraryTitleView: View {
             resourceReport = nil
             resourceCheckFailed = false
             checkingResources = false
+            if let playbackSessions, let selection = catalog.playbackSelection(for: title.id),
+               playbackSessions.accepts(selection) {
+                let provider = playbackSessions.select(selection)
+                activePlayback = provider
+                engine.prepare(using: provider)
+            }
         }
     }
 
@@ -238,10 +244,13 @@ struct LibraryTitleView: View {
                     Text(title.entitlement.label)
                         .accessibilityIdentifier("library-entitlement")
                 }
-                if let playbackSessions, let selection = catalog.playbackSelection(for: title.id) {
+                if let playbackSessions, let selection = catalog.playbackSelection(for: title.id),
+                   playbackSessions.accepts(selection) {
                     Button {
                         guard activeTrailer == nil, resourceRequest == nil else { return }
                         trailerAttempted = false
+                        if activePlayback != nil, engine.playPrepared() { return }
+                        activePlayback?.close()
                         let provider = playbackSessions.select(selection)
                         activePlayback = provider
                         engine.start(using: provider, requiresPresentation: true)
@@ -342,7 +351,8 @@ struct LibraryTitleView: View {
 
     private func startTrailer() {
         guard let loadTrailerURL, resourceRequest == nil, activeTrailer == nil,
-              engine.startupStage == nil, engine.presentation == nil,
+              engine.startupStage == nil || engine.isPreparingBeforePlay,
+              engine.presentation == nil,
               currentDetails?.isTrailerAvailable == true else { return }
         resourceReport = nil
         resourceCheckFailed = false

@@ -28,7 +28,8 @@ struct AmazonPlaybackContractChecks {
             ("4 initial and renewal-like transport outcomes", licenseLifecycle),
             ("4 HTTP failure and empty key response stop at the license boundary", invalidLicenseResponses),
             ("4 expired resource stops before asset installation", expiredBeforeInstallation),
-            ("4 superseded run rejects a late result and cleans up", supersession)
+            ("4 superseded run rejects a late result and cleans up", supersession),
+            ("5 Play joins the preparation already in progress", playJoinsPreparation)
         ]
         var failures = 0
         for (name, check) in checks {
@@ -216,6 +217,30 @@ struct AmazonPlaybackContractChecks {
                     "late result of superseded run was processed")
         try require(oldDiagnostics.snapshot.last?.event == .playbackStopped, "superseded run was not stopped")
         try assertCleanup(engine)
+    }
+
+    private static func playJoinsPreparation() async throws {
+        let provider = SuspendedProvider()
+        let engine = NativeVideoPlayer()
+        engine.prepare(using: provider)
+        let diagnostics = engine.diagnostics
+        try await waitUntil { await provider.pending }
+        try require(engine.isPreparingBeforePlay && engine.presentation == nil && engine.player.rate == 0,
+                    "preparation began presentation or playback")
+
+        try require(engine.playPrepared(), "Play did not accept the pending preparation")
+        try require(engine.playPrepared(), "repeated Play did not keep the same run")
+        try require(engine.diagnostics === diagnostics && !engine.isPreparingBeforePlay,
+                    "Play replaced the preparation")
+
+        try await provider.release()
+        try await waitUntil { engine.issue != nil }
+        let wasCancelled = await provider.wasCancelled
+        try require(!wasCancelled, "Play cancelled the provider already preparing this title")
+        try require(diagnostics.snapshot.filter { $0.event == .playbackContextRequested }.count == 1,
+                    "Play requested another context")
+        try assertCleanup(engine)
+        try require(!engine.playPrepared(), "failed preparation was still eligible for Play")
     }
 
     private static func assertCleanup(_ engine: NativeVideoPlayer) throws {

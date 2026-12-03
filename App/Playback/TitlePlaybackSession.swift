@@ -39,11 +39,14 @@ final class TitlePlaybackSession<Title: Equatable & Sendable> {
         }
     }
 
+    let accepts: @Sendable (Title) -> Bool
     private let acquire: @Sendable (Request) async throws -> IssuedContext
     private var active: Request?
     private var didRequestContext = false
 
-    init(acquire: @escaping @Sendable (Request) async throws -> IssuedContext) {
+    init(accepts: @escaping @Sendable (Title) -> Bool = { _ in true },
+         acquire: @escaping @Sendable (Request) async throws -> IssuedContext) {
+        self.accepts = accepts
         self.acquire = acquire
     }
 
@@ -60,6 +63,7 @@ final class TitlePlaybackSession<Title: Equatable & Sendable> {
 
     private func context(for request: Request) async throws -> PlaybackContext {
         try checkCurrent(request)
+        guard accepts(request.title) else { throw PlaybackInputError.mismatchedContext }
         guard !didRequestContext else { throw PlaybackInputError.contextAlreadyRequested }
         didRequestContext = true
         let issued = try await whileCurrent(request) { [acquire] in try await acquire(request) }
@@ -74,7 +78,12 @@ final class TitlePlaybackSession<Title: Equatable & Sendable> {
                 contentIdentifier: fairPlay.contentIdentifier,
                 licenseTransport: ScopedLicense(session: self, request: request, transport: fairPlay.licenseTransport)
             ),
-            probeManifestBeforePlayback: context.probeManifestBeforePlayback
+            probeManifestBeforePlayback: context.probeManifestBeforePlayback,
+            validateForPlayback: {
+                try await self.whileCurrent(request) {
+                    if let validate = context.validateForPlayback { try await validate() }
+                }
+            }
         )
     }
 
