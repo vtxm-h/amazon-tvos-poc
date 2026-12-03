@@ -173,3 +173,18 @@ Keine weiteren nicht zugeordneten Wiedergabe-/Berechtigungsfeldvorkommen im erwe
 Der gemessene Detailabruf meldete SD/RES_576P, während die bisherige HLS-Ressourcenabfrage HD anfordert. In der archivierten Filmantwort von ScriptGod stehen zugleich `badges.uhd=true`, `badges.hdr=true` und `userPlaybackMetadata.videoQuality=SD` / `playbackResolution=RES_576P`. Die Detailangabe belegt deshalb keine tatsächliche Begrenzung aller angebotenen Video-Varianten. Die genaue Ursache ist noch nicht geklärt.
 
 Der bestehende Python-Helfer zählte bislang die gewöhnlichen Varianten der Master-Playlist, berichtete jedoch nur die Qualitätsattribute der ersten. Der neue Modus `--master-only` wiederholt denselben HLS-Ressourcenabruf und liest ausschließlich die ausgewählte Root-Playlist. Er führt pro gewöhnlicher Variante die vorhandenen und syntaktisch gültigen numerischen Angaben zu Auflösung, Peak-Bandbreite, durchschnittlicher Bandbreite und Bildrate auf. Die HLS-Bandbreite bezeichnet die beworbene aggregierte Variant-Bandbreite und keine gemessene Videobitrate. I-Frame-only-Varianten werden nicht mitgezählt. Die Liste ist auf 256 Einträge begrenzt; das Limit wird explizit angezeigt. Keine Variante, kein Audio-Track, kein Segment und keine Schlüsseladresse werden verfolgt. Der Test ändert weder Profil noch DRM- oder Lizenzanforderungen. Eine angebotene Variante ist kein Nachweis erfolgreicher Wiedergabe. Die App bleibt unverändert.
+
+## Gemessene HLS-Qualitätsvarianten
+
+Der Nutzer lieferte am 03.12.2026 `prime-hls-quality-report.json` für **From Dusk Till Dawn [dt./OV]**. Die separate Mac-Gerätesitzung erhielt beim bisherigen HLS-Ressourcenprofil `apple_hls_experiment` HTTP 200; die ausgewählte Master-Playlist war ebenfalls HTTP 200, gültig und vollständig mit zehn gewöhnlichen Varianten erfasst.
+
+| Auflösung | Varianten | Peak-Bandbreite (bit/s) | Durchschnittliche Bandbreite (bit/s) |
+| --- | ---: | --- | --- |
+| 512 × 288 | 4 | 283000, 361000, 393000, 789000 | 195000, 245000, 277000, 528000 |
+| 720 × 405 | 3 | 1006000, 2160000, 3217000 | 674000, 1431000, 2096000 |
+| 1280 × 720 | 2 | 3884000, 5904000 | 2644000, 4171000 |
+| 1920 × 1080 | 1 | 13434000 | 10039000 |
+
+Alle zehn Varianten geben 23,976 fps an. Die Bandbreiten sind aggregierte Manifestangaben, keine gemessenen reinen Videobitraten. Das Master-Manifest enthält weiterhin EXT-X-SESSION-KEY, SAMPLE-AES und die Apple-FairPlay-KEYFORMAT-Angabe. Keine Varianten-Playlist und kein Segment wurde geladen.
+
+Der vorherige Detailbefund SD/RES_576P ist keine Obergrenze der durch diesen Ressourcenrequest angebotenen Varianten. Das Master-Manifest enthält Full HD; die tatsächliche Abspielbarkeit, Lizenzfreigabe und erreichbare Wiedergabequalität sind damit jedoch nicht bestätigt. Die Ursache der unterschiedlichen Angaben ist weiterhin offen. Es wird keine Änderung des Qualitäts- oder Geräteprofils vorgenommen. Die App bleibt unverändert.
