@@ -68,3 +68,24 @@ Auf ausdrücklichen Wunsch des Nutzers wird die offene Hypothese noch einmal mit
 `--material Feature --license-resource-comparison` gibt den Kontroll- und Vergleichsbefund aus. Der zweite Befund unterscheidet HTTP-/Gesamtfehler, Verlust der Basisressourcen und den Erhalt der Basisressourcen bei separatem Lizenzressourcenfehler. Auch verschachtelte Fehlerobjekte werden begrenzt nach den bisherigen fest definierten Fehlersignalen ausgewertet. Freitext, Zertifikatsbytes, Lizenzinhalte, Schlüsselkennungen und signierte URLs bleiben außerhalb des Reports. Es werden keine Playlists oder Mediensegmente abgerufen. Die bestehende Zertifikatsdiagnose und der bisherige isolierte Test bleiben verfügbar.
 
 Der Vergleich kann zeigen, ob die zusätzliche Ressource die bereits funktionierenden Ressourcen beeinträchtigt. Auch ein isolierter Fehler bei erhaltenen Basisressourcen belegt weder einen gültigen Lizenzvertrag noch die konkret erforderliche Anfrageform. Ohne einen solchen Vertrag bleibt der Hauptfilmstart offen. Der native Player und der bestätigte Trailerstart werden nicht verändert.
+
+## Ergebnis des kontrollierten Lizenzressourcenvergleichs
+
+Der Nutzer lieferte am 03.12.2026 `prime-license-comparison.json` für **From Dusk Till Dawn [dt./OV]**. Beide Anfragen verwendeten die vorhandene, separat vom Apple TV registrierte Mac-Gerätesitzung. Der Kontrollabruf und der Vergleichsabruf erhielten jeweils HTTP 200 beim ersten Versuch.
+
+| Beobachtung | Kontrolle | Vergleich mit zusätzlicher hypothetischer Lizenzressource |
+| --- | --- | --- |
+| Legacy-HLS-Manifest vorhanden | ja | ja |
+| Direktes Zertifikatsfeld vorhanden | ja | ja |
+| Verschachteltes Zertifikatsfeld vorhanden | nein | nein |
+| Fehler im Gesamtrequest bzw. bei den Basisressourcen | nein | nein |
+| Lizenzressource vorhanden | nicht angefordert | nein |
+| Ressourcenspezifischer Lizenzfehler | nicht geprüft | ja, PRS.InvalidRequest |
+
+Vergleichsergebnis: `baseline_preserved_with_license_resource_error`. Die erweiterte Fehlerauswertung erkannte keine Erwähnung einer Challenge, fehlender Pflichtparameter, einer nicht unterstützten oder unbekannten Ressource oder eines Autorisierungsfehlers.
+
+Damit ist bestätigt, dass die hinzugefügte hypothetische Lizenzressource den Abruf von HLS-Manifest und Zertifikatsfeld nicht verhindert. Der Fehler ist auf Ebene der angeforderten Lizenzressource beobachtet worden. Ob der Ressourcenname tatsächlich unterstützt wird und welche Anfrageform bzw. Autorisierung dafür erforderlich ist, bleibt unbelegt. Eine vorhandene Lizenz, deren Gültigkeit oder eine bestätigte Abspielberechtigung folgt aus diesem Versuch nicht.
+
+Keine weitere Variation der Ressourcenliste ist aus dem Ergebnis begründbar. Der weitere technische Bedarf ist der verifizierte, zur bestehenden Sitzung gehörende FairPlay-Lizenzvertrag eines autorisierten Dienstes. Unabhängig davon kann der bereits implementierte native Parser die DER-Lesbarkeit des tatsächlich gelieferten Zertifikats am Gerät prüfen; eine solche Prüfung ersetzt den fehlenden Lizenzvertrag nicht.
+
+Die App und alle erfolgreichen Wiedergabe- und Anmeldepfade bleiben in diesem Dokumentationscommit unverändert. Es werden keine weiteren Anfragen, Tests mit fremden Clientidentitäten oder Lizenzparameter abgeleitet.
