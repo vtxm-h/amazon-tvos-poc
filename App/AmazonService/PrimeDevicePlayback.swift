@@ -186,11 +186,24 @@ struct PrimeDevicePlayback: Sendable {
         else { outcome = .unrecognizedResponse }
 
         let certificate = (root["fairPlayApplicationCertificate"] as? [String: Any])?["result"] as? [String: Any]
-        let keyIDs = appleSet?["fairplayKeyIds"] as? [String] ?? []
+        // The live GetPlaybackResources response uses the legacy dictionary URL-set
+        // shape: playbackUrls.urlSets[defaultUrlSetId].urls.manifest.fairplayKeyIds.
+        // Never borrow key identifiers from an unselected fallback CDN or another
+        // response shape. Modern VOD keys remain supported for the Safari reference.
+        let keyIDs: [String]
+        if nonempty(manifest?["url"]) != nil {
+            keyIDs = manifest?["fairplayKeyIds"] as? [String] ?? []
+        } else if nonempty(legacyURLs?.first?["url"]) != nil {
+            keyIDs = legacyURLs?.first?["fairplayKeyIds"] as? [String] ?? []
+        } else {
+            keyIDs = appleSet?["fairplayKeyIds"] as? [String] ?? []
+        }
         let session = root["sessionization"] as? [String: Any]
         return Report(material: material, requestedProfile: profile, httpStatus: response.status, outcome: outcome, manifestFormat: format,
             hasFairPlayCertificate: nonempty(certificate?["encodedApplicationCertificate"]) != nil,
-            hasFairPlayKeyIDs: keyIDs.contains { nonempty($0) != nil },
+            hasFairPlayKeyIDs: keyIDs.contains { key in
+                key.utf8.count <= 1_006 && key.count > 6 && key.prefix(6).lowercased() == "skd://"
+            },
             hasSessionHandoff: nonempty(session?["sessionHandoffToken"]) != nil)
     }
 

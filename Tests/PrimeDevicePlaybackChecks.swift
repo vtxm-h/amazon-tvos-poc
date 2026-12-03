@@ -11,10 +11,11 @@ enum PrimeDevicePlaybackChecks {
         try await referenceRequestSeparatesTrailerAndFeature()
         try await appleOverrideRetainsDeviceAndReportsActualFormat()
         try await legacyAndAppleShapesRemainDiagnostic()
+        try await legacyManifestKeysUseSelectedURLSetOnly()
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
-        print("PASS 6 native Prime playback-resource checks with synthetic responses")
+        print("PASS 7 native Prime playback-resource checks with synthetic responses")
     }
 
     private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
@@ -118,6 +119,50 @@ enum PrimeDevicePlaybackChecks {
                     && report.hasFairPlayKeyIDs && report.hasSessionHandoff, "Apple fields report presence only")
         try require(!report.diagnostic.contains("private") && !report.diagnostic.contains("https")
                     && !report.diagnostic.contains("skd"), "diagnostic must not disclose resource/session data")
+    }
+
+    private static func legacyManifestKeysUseSelectedURLSetOnly() async throws {
+        // Shape of the measured DE HLS response: URL sets are a dictionary,
+        // and the FairPlay identifiers belong to the selected manifest.
+        func payload(selectedKeys: [String]?) -> [String: Any] {
+            var selectedManifest: [String: Any] = [
+                "url": "https://media.example.invalid/feature.m3u8?private=selected",
+                "drm": "FAIRPLAY", "streamingTechnology": "HLS"
+            ]
+            if let selectedKeys { selectedManifest["fairplayKeyIds"] = selectedKeys }
+            return ["playbackUrls": ["defaultUrlSetId": "selected", "urlSets": [
+                "alternate": ["urls": ["manifest": [
+                    "url": "https://media.example.invalid/alternate.m3u8?private=alternate",
+                    "fairplayKeyIds": ["skd://private-alternate"]
+                ]]],
+                "selected": ["urls": ["manifest": selectedManifest]]
+            ]]]
+        }
+        let feature = try Wire(payload(selectedKeys: ["skd://private-feature-key"]))
+        let featureReport = try await PrimeDevicePlayback().probe(
+            for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSExperiment
+        ) { try await feature.send($0) }
+        try require(featureReport.outcome == .resourcesReturned && featureReport.manifestFormat == .hls
+                    && featureReport.hasFairPlayKeyIDs && !featureReport.hasFairPlayCertificate
+                    && !featureReport.hasSessionHandoff,
+                    "live legacy schema contains selected FairPlay IDs without inventing a certificate or handoff")
+        try require(featureReport.details.contains("Schlüsselkennungen: ja")
+                    && !featureReport.diagnostic.contains("private") && !featureReport.details.contains("skd://"),
+                    "only sanitized presence reaches the UI and logs")
+
+        let trailer = try Wire(payload(selectedKeys: nil))
+        let trailerReport = try await PrimeDevicePlayback().probe(
+            for: title(), material: .trailer, deviceID: deviceID, profile: .appleHLSExperiment
+        ) { try await trailer.send($0) }
+        try require(trailerReport.outcome == .resourcesReturned && trailerReport.manifestFormat == .hls
+                    && !trailerReport.hasFairPlayKeyIDs,
+                    "another CDN's key must not be attributed to an unprotected trailer")
+
+        let malformed = try Wire(payload(selectedKeys: ["ordinary-title-identifier"]))
+        let malformedReport = try await PrimeDevicePlayback().probe(
+            for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSExperiment
+        ) { try await malformed.send($0) }
+        try require(!malformedReport.hasFairPlayKeyIDs, "non-SKD identifiers do not count as FairPlay keys")
     }
 
     private static func resourceErrorsAndHTTPStatus() async throws {

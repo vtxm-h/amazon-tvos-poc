@@ -21,6 +21,13 @@ enum AmazonContextChecks {
               (try? fps.contentIdentifier("skd://unrelated")) == nil
         else { throw Failure(code: 20) }
 
+        let legacy = try await provider(try legacyFixture()).playbackContext()
+        guard legacy.manifestURL.absoluteString == url,
+              let legacyFPS = legacy.fairPlay,
+              try legacyFPS.contentIdentifier(keyURI) == Data("fixture-provider-mapping".utf8),
+              (try? legacyFPS.contentIdentifier("skd://unrelated")) == nil
+        else { throw Failure(code: 19) }
+
         let parserCases: [(Data, AmazonContextError)] = [
             (Data("invalid json".utf8), .invalidResponse),
             (Data("{}".utf8), .missingFairPlayVOD),
@@ -30,7 +37,10 @@ enum AmazonContextChecks {
             (try fixture(manifest: "https://video.example.invalid/manifest.mpd"), .invalidHLSURL),
             (try fixture(manifest: "https://user@video.example.invalid/feature.m3u8"), .invalidHLSURL),
             (try fixture(encodedCertificate: "MAMCAQE="), .invalidCertificate),
-            (try fixture(key: "plain-catalog-id"), .missingKeyIdentifiers)
+            (try fixture(key: "plain-catalog-id"), .missingKeyIdentifiers),
+            (try legacyFixture(includeCertificate: false), .invalidCertificate),
+            (try legacyFixture(includeKeys: false), .missingKeyIdentifiers),
+            (try legacyFixture(selectedID: nil), .ambiguousURLSet)
         ]
         for (index, (data, expected)) in parserCases.enumerated() {
             try await rejects(provider(data), as: expected, code: 21 + index)
@@ -83,7 +93,7 @@ enum AmazonContextChecks {
                 $0.event == .playbackContextAvailable || $0.event == .assetLoading || $0.line.contains(marker)
             }) else { throw Failure(code: 61) }
         }
-        return 1 + parserCases.count + stateCases.count + engineCases.count
+        return 2 + parserCases.count + stateCases.count + engineCases.count
     }
 
     private static func rejects(_ input: AmazonPlaybackContextProvider, as expected: AmazonContextError, code: Int) async throws {
@@ -127,6 +137,26 @@ enum AmazonContextChecks {
             "vodPlaybackUrls": vod,
             "fairPlayApplicationCertificate": ["result": ["encodedApplicationCertificate": encodedCertificate]]
         ])
+    }
+
+    private static func legacyFixture(
+        includeCertificate: Bool = true, includeKeys: Bool = true, selectedID: String? = "protected"
+    ) throws -> Data {
+        var manifest: [String: Any] = ["url": url]
+        if includeKeys { manifest["fairplayKeyIds"] = [keyURI] }
+        var urls: [String: Any] = ["urlSets": [
+            "other": ["urls": ["manifest": [
+                "url": "https://video.example.invalid/other.m3u8",
+                "fairplayKeyIds": ["skd://wrong-origin"]
+            ]]],
+            "protected": ["urls": ["manifest": manifest]]
+        ]]
+        urls["defaultUrlSetId"] = selectedID
+        var root: [String: Any] = ["playbackUrls": urls]
+        if includeCertificate {
+            root["fairPlayApplicationCertificate"] = ["result": ["encodedApplicationCertificate": certificate]]
+        }
+        return try JSONSerialization.data(withJSONObject: root)
     }
 
     private struct UnusedTransport: LicenseTransport {

@@ -118,6 +118,7 @@ private struct AmazonVODResources: Sendable {
     private struct Response: Decodable {
         let error: RejectedResource?
         let vodPlaybackUrls: ResultField<VOD>?
+        let playbackUrls: LegacyURLs?
         let fairPlayApplicationCertificate: ResultField<Certificate>?
     }
 
@@ -151,6 +152,57 @@ private struct AmazonVODResources: Sendable {
         let fairplayKeyIds: [String]?
     }
 
+    // Measured DE GetPlaybackResources response. The default set is selected
+    // by its dictionary key, and the FairPlay IDs live on its manifest object.
+    private struct LegacyURLs: Decodable {
+        let defaultUrlSetId: String?
+        let urlSets: [String: LegacyURLSet]
+    }
+
+    private struct LegacyURLSet: Decodable {
+        let urls: LegacyURLCollection?
+    }
+
+    private struct LegacyURLCollection: Decodable {
+        let manifest: LegacyManifest?
+    }
+
+    private struct LegacyManifest: Decodable {
+        let url: String?
+        let fairplayKeyIds: [String]?
+    }
+
+    private struct MediaSelection {
+        let url: String?
+        let keyIDs: [String]?
+    }
+
+    private static func selectMedia(_ response: Response) throws -> MediaSelection {
+        // Never combine a media URL with keys from a different response form.
+        if response.vodPlaybackUrls != nil && response.playbackUrls != nil {
+            throw AmazonContextError.invalidResponse
+        }
+        if let urls = response.vodPlaybackUrls?.result?.playbackUrls {
+            guard !urls.urlSets.isEmpty else { throw AmazonContextError.missingFairPlayVOD }
+            let candidates = urls.defaultUrlSetId.map { id in urls.urlSets.filter { $0.urlSetId == id } } ?? urls.urlSets
+            guard candidates.count == 1, let selected = candidates.first else { throw AmazonContextError.ambiguousURLSet }
+            return MediaSelection(url: selected.url, keyIDs: selected.fairplayKeyIds)
+        }
+        if let legacy = response.playbackUrls {
+            guard !legacy.urlSets.isEmpty else { throw AmazonContextError.missingFairPlayVOD }
+            let selected: LegacyURLSet?
+            if let defaultID = legacy.defaultUrlSetId {
+                selected = legacy.urlSets[defaultID]
+            } else {
+                selected = legacy.urlSets.count == 1 ? legacy.urlSets.values.first : nil
+            }
+            guard let selected else { throw AmazonContextError.ambiguousURLSet }
+            return MediaSelection(url: selected.urls?.manifest?.url,
+                                  keyIDs: selected.urls?.manifest?.fairplayKeyIds)
+        }
+        throw AmazonContextError.missingFairPlayVOD
+    }
+
     static func parse(_ data: Data) throws -> Self {
         let response: Response
         do {
@@ -160,19 +212,15 @@ private struct AmazonVODResources: Sendable {
         } catch {
             throw AmazonContextError.invalidResponse
         }
-        guard let urls = response.vodPlaybackUrls?.result?.playbackUrls, !urls.urlSets.isEmpty else {
-            throw AmazonContextError.missingFairPlayVOD
-        }
-        let candidates = urls.defaultUrlSetId.map { id in urls.urlSets.filter { $0.urlSetId == id } } ?? urls.urlSets
-        guard candidates.count == 1, let selected = candidates.first else { throw AmazonContextError.ambiguousURLSet }
-        guard let rawURL = selected.url, let url = URL(string: rawURL, encodingInvalidCharacters: false),
+        let media = try selectMedia(response)
+        guard let rawURL = media.url, let url = URL(string: rawURL, encodingInvalidCharacters: false),
               PlaybackHTTP.isHTTPS(url), url.fragment == nil, url.pathExtension.lowercased() == "m3u8"
         else { throw AmazonContextError.invalidHLSURL }
         guard let encoded = response.fairPlayApplicationCertificate?.result?.encodedApplicationCertificate,
               encoded.utf8.count <= 90_000, let der = Data(base64Encoded: encoded),
               SecCertificateCreateWithData(nil, der as CFData) != nil
         else { throw AmazonContextError.invalidCertificate }
-        guard let keys = selected.fairplayKeyIds, !keys.isEmpty,
+        guard let keys = media.keyIDs, !keys.isEmpty,
               keys.allSatisfy({ (try? FairPlayKeyHandler.keyURI(from: $0)) != nil })
         else { throw AmazonContextError.missingKeyIdentifiers }
         return Self(url: url, certificate: der, keyIdentifiers: Set(keys))
