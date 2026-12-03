@@ -151,6 +151,144 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                 self.assertNotIn(active.refresh_token, url + str(headers))
                 self.assertNotIn("License", query["desiredResources"][0])
 
+    def test_native_detail_request_matches_existing_swift_detail_profile(self):
+        active = session()
+        url, headers = probe.build_detail_request(active, item())
+        parsed = urlsplit(url)
+        self.assertEqual((parsed.scheme, parsed.hostname, parsed.path),
+                         ("https", "atv-ps-eu.amazon.de",
+                          "/cdp/mobile/getDataByTransform/v1/android/atf/v3.jstl"))
+        expected = {
+            "deviceTypeID": login.DEVICE_TYPE, "deviceID": active.device_id,
+            "firmware": "fmw:22-app:3.0.351.3955", "softwareVersion": "351",
+            "priorityLevel": "2", "format": "json",
+            "featureScheme": "mobile-android-features-v13-hdr", "version": "1",
+            "screenWidth": "sw1600dp", "osLocale": "en_US", "uxLocale": "en_US",
+            "supportsPKMZ": "false", "isLiveEventsV2OverrideEnabled": "true",
+            "swiftPriorityLevel": "critical", "supportsCategories": "true",
+            "itemId": CATALOG_ID, "capabilities": "",
+        }
+        self.assertEqual(parse_qs(parsed.query, keep_blank_values=True),
+                         {key: [value] for key, value in expected.items()})
+        self.assertEqual(headers, {
+            **login.BASE_HEADERS, "Accept": "application/json",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Authorization": "Bearer " + active.access_token,
+        })
+        with self.assertRaises(login.FlowError):
+            probe.build_detail_request(active, item(kind="SEASON"))
+
+    def test_detail_metadata_is_structural_only_and_does_not_follow_actions(self):
+        active = session()
+        payload = {"resource": {
+            "title": TITLE, "catalogId": CATALOG_ID,
+            "playbackActions": [
+                {"playbackId": "private-action-id", "videoMaterialType": "Feature",
+                 "userPlaybackMetadata": {"playbackResolution": "private-resolution"},
+                 "userEntitlementMetadata": {"entitlementType": "private-entitlement"}},
+                {"videoMaterialType": "Trailer", "payload": {
+                    "playbackExperienceMetadata": {"playbackEnvelope": "private-envelope"},
+                    "sessionization": {"sessionHandoffToken": "private-handoff"},
+                }},
+                {"videoMaterialType": "private-material"},
+            ],
+            "private-dynamic-key": {
+                "playbackEnvelope": {"value": "private-wrapper-value"},
+                "unknownPlaybackPrivateKey": "private-unknown-value",
+            },
+            "unrelated": active.access_token,
+            "url": MASTER_URL,
+        }}
+        api = ScriptedAPI([(200, payload)])
+        with tempfile.TemporaryDirectory() as folder:
+            report = probe.inspect_detail(api, active, Path(folder) / "session.json", item())
+        self.assertEqual(report["result"], "detail_metadata_read")
+        self.assertEqual(report["identity_status"], "confirmed")
+        self.assertEqual(report["attempt_http_statuses"], [200])
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(api.requests[0][1], "GET")
+        self.assertIsNone(api.requests[0][-1])
+        meta = report["metadata"]
+        self.assertTrue(meta["scan_complete"])
+        self.assertEqual(meta["playback_actions"], {
+            "count": 3, "material_types": {"Feature": 1, "Trailer": 1, "unclassified": 1},
+        })
+        self.assertTrue(meta["playback_envelope_field_present"])
+        self.assertTrue(meta["playback_envelope_nonempty_string_present"])
+        self.assertTrue(meta["session_handoff_field_present"])
+        self.assertEqual(meta["other_playback_named_fields"], 1)
+        fields = {entry["path"]: entry for entry in meta["playback_fields"]}
+        self.assertIn("$.resource.playbackActions[].userPlaybackMetadata", fields)
+        self.assertIn("$.resource.playbackActions[].payload.playbackExperienceMetadata.playbackEnvelope", fields)
+        self.assertIn("$.resource.{field}.playbackEnvelope", fields)
+        serialized = json.dumps(report)
+        for value in (CATALOG_ID, MASTER_URL, active.access_token, active.refresh_token,
+                      active.device_id, "private-action-id", "private-resolution",
+                      "private-entitlement", "private-envelope", "private-handoff",
+                      "private-material", "private-dynamic-key", "unknownPlaybackPrivateKey",
+                      "private-wrapper-value", "private-unknown-value"):
+            self.assertNotIn(value, serialized)
+
+    def test_detail_metadata_distinguishes_absence_unconfirmed_and_failed_response(self):
+        active = session()
+        cases = [
+            (200, {"resource": {"title": TITLE, "catalogId": CATALOG_ID,
+                                "playbackActions": [{"videoMaterialType": "Feature"}]}},
+             "detail_metadata_read", "confirmed"),
+            (200, {"resource": {"title": TITLE, "titleId": "unmapped-alias"}},
+             "detail_metadata_read", "unconfirmed"),
+            (200, {"resource": {"title": TITLE, "catalogId": "other-title"}},
+             "detail_mismatched_title", "mismatched"),
+            (200, {"resource": {"metadata": {"errorId": "private-error"}}},
+             "detail_service_error", None),
+            (400, {"error": {"message": "private-message"}}),
+             "detail_http_error", None),
+            (200, "not json", "detail_invalid_json", None),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            for status, body, result, identity in cases:
+                with self.subTest(result=result, identity=identity):
+                    api = ScriptedAPI([(status, body)])
+                    report = probe.inspect_detail(api, active, Path(folder) / "session.json", item())
+                    self.assertEqual(report["result"], result)
+                    self.assertEqual(report["identity_status"], identity)
+                    if result == "detail_metadata_read":
+                        self.assertTrue(report["metadata"]["scan_complete"])
+                        self.assertFalse(report["metadata"]["playback_envelope_field_present"])
+                        self.assertFalse(report["metadata"]["session_handoff_field_present"])
+                    else:
+                        self.assertIsNone(report["metadata"])
+                    self.assertEqual(len(api.requests), 1)
+
+    def test_detail_metadata_cli_never_initializes_media_transport(self):
+        active = session()
+        api = ScriptedAPI([
+            (200, {"territoryConfig": {"avMarketplace": login.MARKETPLACE_DE}}),
+            (200, {"resource": {"title": TITLE, "catalogId": CATALOG_ID,
+                                "playbackActions": [{"playbackId": "private-id"}]}}),
+        ])
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "session.json"
+            library_path = Path(folder) / "library.json"
+            report_path = Path(folder) / "detail.json"
+            login.save_session(session_path, active)
+            library_path.write_text(json.dumps(library(item())), encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(probe.login, "Transport", return_value=api), \
+                    patch.object(probe, "MediaTransport", side_effect=AssertionError("unexpected media transport")), \
+                    contextlib.redirect_stdout(output):
+                result = probe.main(["--title", TITLE, "--material", "Feature", "--detail-metadata",
+                                     "--session", str(session_path), "--library", str(library_path),
+                                     "--output", str(report_path)])
+            self.assertEqual(result, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(report["materials"], [])
+            self.assertEqual(report["detail"]["result"], "detail_metadata_read")
+            self.assertEqual(len(api.requests), 2)
+            self.assertEqual(api.requests[-1][1], "GET")
+            self.assertEqual(urlsplit(api.requests[-1][2]).path, urlsplit(probe.DETAIL_URL).path)
+            self.assertNotIn("private-id", json.dumps(report) + output.getvalue())
+
     def test_certificate_request_changes_only_the_existing_feature_resource_list(self):
         active = session()
         plain, headers, body = probe.build_resource_request(active, item(), "Feature")

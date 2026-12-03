@@ -21,6 +21,7 @@ import prime_device_login as login
 
 
 RESOURCE_URL = "https://atv-ps-eu.amazon.de/cdp/catalog/GetPlaybackResources"
+DETAIL_URL = "https://atv-ps-eu.amazon.de/cdp/mobile/getDataByTransform/v1/android/atf/v3.jstl"
 REPORT_SCOPE = "prime_playback_metadata_diagnostic"
 MAX_MEDIA_BYTES = 2 * 1024 * 1024
 MEDIA_DOMAINS = (
@@ -109,6 +110,221 @@ def build_resource_request(session, item, material, *, certificate_resource=Fals
         "Authorization": "Bearer " + session.access_token,
     }
     return RESOURCE_URL + "?" + urllib.parse.urlencode(sorted(fields.items())), headers, b""
+
+
+def build_detail_request(session, item):
+    """Mirror the existing PrimeDeviceDetails.load request, metadata only."""
+    if (not _valid_id(item.get("id"))
+            or str(item.get("contentType", "")).upper() not in {"MOVIE", "FEATURE"}
+            or session.marketplace != login.MARKETPLACE_DE
+            or not re.fullmatch(r"[a-f0-9]{32}", session.device_id)):
+        raise login.FlowError("title_detail", "invalid_selection")
+    fields = {
+        "deviceTypeID": login.DEVICE_TYPE, "deviceID": session.device_id,
+        "firmware": "fmw:22-app:3.0.351.3955", "softwareVersion": "351",
+        "priorityLevel": "2", "format": "json",
+        "featureScheme": "mobile-android-features-v13-hdr", "version": "1",
+        "screenWidth": "sw1600dp", "osLocale": "en_US", "uxLocale": "en_US",
+        "supportsPKMZ": "false", "isLiveEventsV2OverrideEnabled": "true",
+        "swiftPriorityLevel": "critical", "supportsCategories": "true",
+        "itemId": item["id"], "capabilities": "",
+    }
+    headers = {
+        **login.BASE_HEADERS, "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Authorization": "Bearer " + session.access_token,
+    }
+    return DETAIL_URL + "?" + urllib.parse.urlencode(sorted(fields.items())), headers
+
+
+# Names from the existing native detail schema, ScriptGod's published detail
+# fixture and the compared web-player metadata references. No arbitrary keys,
+# identifiers, URLs, or scalar values from a server response are exported.
+_DETAIL_PLAYBACK_FIELDS = (
+    "playbackActions", "playbackAction", "playAction", "buyBoxActions",
+    "playbackLabels", "userPlaybackMetadata", "userEntitlementMetadata",
+    "playbackResolution", "playbackId", "videoMaterialType", "actionType",
+    "playbackExperienceMetadata", "playbackEnvelope", "playbackPayload",
+    "sessionization", "sessionHandoffToken", "entitlementType",
+    "entitlementCues", "selectedEntitlement", "playbackMetadata",
+    "playbackContext", "playbackSettings", "playbackSettingsRequest",
+    "playbackParameters", "playbackInfo", "playbackDetails",
+    "playbackUrl", "playbackUrls", "isTrailerAvailable", "trailerAction",
+    "primeAcquisitionActions", "transactionalAcquisitionActions",
+)
+_DETAIL_FIELD_NAMES = {name.casefold(): name for name in _DETAIL_PLAYBACK_FIELDS}
+_DETAIL_PATH_NAMES = {
+    **_DETAIL_FIELD_NAMES,
+    **{name.casefold(): name for name in (
+        "resource", "metadata", "payload", "actions", "result", "data",
+        "enrichments", "title", "titleId", "catalogId", "compactGti", "asin",
+        "contentType", "label", "value", "envelope", "downloadAction",
+        "itemDownloadAction", "selectedSeason", "children",
+    )},
+}
+
+
+def _detail_identity(resource, item):
+    fields = ("catalogId", "compactGti", "titleId", "id", "asin")
+    known = item.get("identifiers")
+    known = {key: value for key, value in known.items()
+             if key in fields + ("linkAction.titleId",) and isinstance(value, str)} \
+        if isinstance(known, dict) else {}
+    if "titleId" not in known and "linkAction.titleId" in known:
+        known["titleId"] = known["linkAction.titleId"]
+    aliases = set(known.values()) | {item["id"]}
+    returned = {key: resource[key].strip() for key in fields
+                if isinstance(resource.get(key), str) and resource[key].strip()}
+    if any(value in aliases for value in returned.values()):
+        return "confirmed"
+    if any(key in known and known[key] != value for key, value in returned.items()):
+        return "mismatched"
+    return "unconfirmed"
+
+
+def _detail_playback_metadata(document):
+    """Walk the full JSON structure; emit only allowlisted field presence/types."""
+    entries = {}
+    visited = 0
+    complete = True
+    unknown_fields = 0
+    stack = [(document, "$", 0)]
+    while stack:
+        node, path, depth = stack.pop()
+        visited += 1
+        if visited > 50_000:
+            complete = False
+            break
+        if depth > 32:
+            complete = False
+            continue
+        if isinstance(node, dict):
+            for key, value in node.items():
+                folded = key.casefold()
+                name = _DETAIL_PATH_NAMES.get(folded, "{field}")
+                child_path = path + "." + name
+                field = _DETAIL_FIELD_NAMES.get(folded)
+                if field:
+                    kind = ("object" if isinstance(value, dict)
+                            else "array" if isinstance(value, list)
+                            else "string" if isinstance(value, str)
+                            else "boolean" if isinstance(value, bool)
+                            else "null" if value is None
+                            else "number")
+                    identity = (child_path, kind)
+                    if identity not in entries and len(entries) >= 1_000:
+                        complete = False
+                    else:
+                        entry = entries.setdefault(identity, {
+                            "field": field, "path": child_path, "type": kind,
+                            "occurrences": 0, "nonempty_strings": 0,
+                        })
+                        entry["occurrences"] += 1
+                        if isinstance(value, str) and value.strip():
+                            entry["nonempty_strings"] += 1
+                elif name == "{field}" and any(
+                    term in folded for term in ("playback", "entitlement", "handoff")
+                ):
+                    # Signal unfamiliar playback-related names without copying
+                    # potentially private or dynamic keys into the report.
+                    unknown_fields += 1
+                if isinstance(value, (dict, list)):
+                    if len(stack) + visited >= 50_000:
+                        complete = False
+                    else:
+                        stack.append((value, child_path, depth + 1))
+        elif isinstance(node, list):
+            for child in node:
+                if isinstance(child, (dict, list)):
+                    if len(stack) + visited >= 50_000:
+                        complete = False
+                    else:
+                        stack.append((child, path + "[]", depth + 1))
+    fields = sorted(entries.values(), key=lambda entry: (entry["path"], entry["type"]))
+    present = {entry["field"] for entry in fields}
+    resource = document.get("resource", {})
+    actions = resource.get("playbackActions") if isinstance(resource, dict) else None
+    summary = {"count": len(actions) if isinstance(actions, list) else None,
+               "material_types": {}}
+    if isinstance(actions, list):
+        # A fixed vocabulary for ordinary material classification only.
+        materials = {}
+        for action in actions[:1_000]:
+            material = action.get("videoMaterialType") if isinstance(action, dict) else None
+            name = material if isinstance(material, str) and material in {
+                "Feature", "Trailer", "Episode", "Live"
+            } else "unclassified"
+            materials[name] = materials.get(name, 0) + 1
+        summary["material_types"] = materials
+        if len(actions) > 1_000:
+            complete = False
+    return {
+        "scan_complete": complete,
+        "playback_fields": fields,
+        "other_playback_named_fields": unknown_fields,
+        "playback_actions": summary,
+        "playback_envelope_field_present": "playbackEnvelope" in present,
+        "playback_envelope_nonempty_string_present": any(
+            entry["field"] == "playbackEnvelope" and entry["nonempty_strings"] > 0
+            for entry in fields),
+        "session_handoff_field_present": "sessionHandoffToken" in present,
+    }
+
+
+def inspect_detail(api, session, session_path, item):
+    """One existing detail GET (at most one normal renewal), no playback requests."""
+    report = {
+        "requested_profile": "native_title_detail_metadata",
+        "http_status": None,
+        "attempt_http_statuses": [],
+        "identity_status": None,
+        "metadata": None,
+        "result": "detail_not_read",
+    }
+    try:
+        for attempt in range(2):
+            url, headers = build_detail_request(session, item)
+            response = api.request("title_detail", "GET", url, headers)
+            report["http_status"] = response.status
+            report["attempt_http_statuses"].append(response.status)
+            if response.status != 401 or attempt == 1:
+                break
+            login.refresh_session(api, session)
+            login.save_session(session_path, session)
+        if not 200 <= response.status < 300:
+            report["result"] = "detail_http_error"
+            return report
+        if len(response.body) > 4 * 1024 * 1024:
+            report["result"] = "detail_response_too_large"
+            return report
+        try:
+            document = json.loads(response.body)
+        except (ValueError, UnicodeError, RecursionError):
+            report["result"] = "detail_invalid_json"
+            return report
+        if not isinstance(document, dict) or not isinstance(document.get("resource"), dict):
+            report["result"] = "detail_missing_resource"
+            return report
+        resource = document["resource"]
+        for node in (document, resource):
+            metadata = node.get("metadata")
+            if (node.get("error") is not None
+                    or isinstance(metadata, dict) and "errorId" in metadata):
+                report["result"] = "detail_service_error"
+                return report
+        if not isinstance(resource.get("title"), str) or not resource["title"].strip():
+            report["result"] = "detail_missing_title"
+            return report
+        report["identity_status"] = _detail_identity(resource, item)
+        if report["identity_status"] == "mismatched":
+            report["result"] = "detail_mismatched_title"
+            return report
+        report["metadata"] = _detail_playback_metadata(document)
+        report["result"] = "detail_metadata_read"
+    except login.FlowError as error:
+        report["result"] = "detail_request_error"
+        report["reason"] = error.reason
+    return report
 
 
 def resource_shape(document, secrets=()):
@@ -803,6 +1019,8 @@ def main(argv=None):
     parser.add_argument("--title", required=True, help="Exakter Filmtitel einschließlich Editionszusatz.")
     parser.add_argument("--material", choices=("Feature", "Trailer", "both"), default="both")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--detail-metadata", action="store_true",
+                      help="Inspect the existing native title-detail response; export only known metadata field presence.")
     mode.add_argument("--certificate-resource", action="store_true",
                       help="Match the native Feature certificate request; inspect response structure only.")
     mode.add_argument("--license-resource-probe", action="store_true",
@@ -815,7 +1033,7 @@ def main(argv=None):
     parser.add_argument("--library", type=Path, help="Vorhandener library.json-Export neben der Sitzungsdatei.")
     parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/prime-playback-report.json")
     args = parser.parse_args(argv)
-    if (args.certificate_resource or args.license_resource_probe or args.license_resource_comparison) and args.material != "Feature":
+    if (args.detail_metadata or args.certificate_resource or args.license_resource_probe or args.license_resource_comparison) and args.material != "Feature":
         parser.error("resource diagnostic modes require --material Feature")
     if args.include_error_text and not (args.license_resource_probe or args.license_resource_comparison):
         parser.error("--include-error-text requires a license resource diagnostic mode")
@@ -845,7 +1063,11 @@ def main(argv=None):
                           "unique_match": True, "library_source": source},
             "materials": [],
         }
-        if args.license_resource_comparison:
+        if args.detail_metadata:
+            result = inspect_detail(api, session, args.session, item)
+            document["detail"] = result
+            login.report("title_detail", result=result["result"], http=result["http_status"])
+        elif args.license_resource_comparison:
             reports, comparison = inspect_license_comparison(
                 api, session, args.session, item, include_error_text=args.include_error_text)
             document["materials"] = reports

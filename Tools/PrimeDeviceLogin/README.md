@@ -321,3 +321,14 @@ Code commit `b401a82e18cb318c607370ba3166a903a2a26447` completed the user-run `l
 The successful continuation used `pageType=yvl`, `paginationType=widgets` and no nonempty `apiPath`. Its model moved from `resource.titles[0].paginationModel` on the first page to `resource.paginationModel` afterward. All necessary continuation values came from each current response. [Full evidence, exact operation sequence and interpretation](evidence/2026-12-01-library-traversal.md).
 
 That documentation update recorded the measured traversal without changing executable code. At that point, validation comprised 27 offline checks. The current visibility-diagnostic update and its 35 checks are described above.
+
+### Native title-detail metadata diagnostic
+
+```bash
+python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
+  --title "From Dusk Till Dawn [dt./OV]" \
+  --material Feature --detail-metadata \
+  --output "$HOME/Downloads/prime-title-detail-report.json"
+```
+
+This optional mode mirrors the existing `PrimeDeviceDetails.load` GET through the already registered Mac session. The title is selected from the existing library export (or the existing library lookup). It does not initialize media transport, follow returned actions, request playback resources or contact a license endpoint. Only allowlisted playback metadata field names, normalized paths, types, presence/counts, fixed material categories and a title-identity classification are reported. Arbitrary key names and scalar values, including IDs, envelopes, handoff values and URLs, are excluded. The scan limits and the distinction between confirmed and unconfirmed title identity are explicit. This is a separate Mac registration, not a capture of the live tvOS reply. The result cannot establish an authorized license contract.
