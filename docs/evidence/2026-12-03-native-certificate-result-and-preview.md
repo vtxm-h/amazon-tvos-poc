@@ -37,3 +37,13 @@ Der korrigierte Swift-Geräteparser und der bestehende Kontextparser unterstütz
 
 Der Mac-Report liefert keine Lizenzantwort und keine passende Lizenz-URL bzw. keinen belegten Handoff. Der vorhandene AVFoundation-Player und die erfolgreiche Trailer-Anbindung bleiben unverändert. Ein Hauptfilmstart benötigt weiterhin einen vom Anbieter autorisierten, zur Ressource und Sitzung gehörenden Lizenztransport; der Safari-Referenzweg darf nicht einfach mit der Geräte-Bearer-Sitzung gleichgesetzt werden.
 
+## Lizenzschnittstelle: begrenzter Ressourcenerkennungstest
+
+Die öffentliche Recherche und die bereits archivierten Referenzen unterscheiden den Legacy-Gerätepfad (Widevine-Ressourcenlizenz) vom Safari-VOD-Pfad (separater FairPlay-Lizenz-Endpunkt, sitzungsgebundener Kontext). Der neue Zertifikatsreport belegt keine direkte FairPlay-Lizenzoperation für die bestehende Gerätesitzung. Auch der öffentliche Video-Central-API-Katalog dokumentiert keinen Consumer-Playback-Lizenzvertrag für diese App.
+
+Quellenvergleich: [OpenFlix-Endpunktdokumentation, gepinnte Revision](https://github.com/puppe1990/openflix/blob/d2cfd3f02635cc98ec81cebc655374192fac0255/docs/prime-video-endpoints.md), [Amazon Video Central API-Onboarding](https://videocentral.amazon.com/support/api-onboarding?language=en_US).
+
+Als einmaliger, ausdrücklich hypothetischer Erkennungstest wird für den bereits ausgewählten Feature-Titel derselbe HLS-Geräte-Request mit ausschließlich `desiredResources=FairPlayLicense` und leerem Body gesendet. Die Bezeichnung ist vom beobachteten Safari-Antwortobjekt abgeleitet, nicht als Legacy-Ressourcenname belegt. Es wird kein SPC erzeugt oder gesendet, kein Medienabruf ausgelöst, keine Lizenz dekodiert oder übernommen, kein anderer Client nachgeahmt und kein Authentifizierungsmechanismus geändert. HTTP-Status und fest definierte Merkmale von Fehlern werden erfasst; unbekannte Meldungen, Credentials, URLs und Lizenzinhalte werden nicht exportiert. Bei HTTP 200 ohne Ressourcenobjekt bzw. ohne eindeutiges Fehlersignal ist das Ergebnis unbestimmt, nicht die Widerlegung oder Bestätigung des hypothetischen Endpunkts. Keine automatischen weiteren Ressourcennamen, Challenge-Parameter oder Ausweichpfade.
+
+Der Test ist explizit mit `--material Feature --license-resource-probe` auswählbar. Das bisherige Zertifikatsprofil und die Trailer-Wiedergabe bleiben unverändert. Ein konkreter Lizenztransport wird erst implementiert, wenn dessen Schnittstelle und die zum Film und zur bestehenden Anmeldung passende Autorisierung belegt sind. Die neuen synthetischen Tests prüfen die unveränderte Request-Identität, den leeren Body, getrennte Ergebnisse und die vollständige Auslassung privater Inhalte. Kein Live-Ergebnis liegt bislang vor.
+

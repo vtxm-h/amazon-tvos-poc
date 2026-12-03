@@ -225,6 +225,96 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
         self.assertEqual(media.requests, [])
         self.assertNotIn("fixture-private-code", json.dumps(result))
 
+    def test_license_resource_probe_changes_only_desired_resources_and_has_no_challenge(self):
+        active = session()
+        plain, headers, body = probe.build_resource_request(active, item(), "Feature")
+        requested, actual_headers, actual_body = probe.build_resource_request(
+            active, item(), "Feature", license_resource_probe=True)
+        a = parse_qs(urlsplit(plain).query)
+        b = parse_qs(urlsplit(requested).query)
+        self.assertEqual({key for key in a if a[key] != b[key]}, {"desiredResources"})
+        self.assertEqual(b["desiredResources"], ["FairPlayLicense"])
+        self.assertEqual((headers, body), (actual_headers, actual_body))
+        self.assertEqual(actual_body, b"")
+        self.assertEqual(urlsplit(plain).path, urlsplit(requested).path)
+        with self.assertRaises(login.FlowError):
+            probe.build_resource_request(active, item(), "Trailer", license_resource_probe=True)
+        with self.assertRaises(login.FlowError):
+            probe.build_resource_request(active, item(), "Feature", certificate_resource=True,
+                                         license_resource_probe=True)
+
+    def test_license_resource_probe_returns_only_fixed_observations(self):
+        active = session()
+        fixtures = (
+            (400, {"errorsByResource": {"FairPlayLicense": {
+                "errorCode": "PRS.MissingParameter",
+                "message": "Required challenge missing; private-diagnostic-value",
+            }}}, "resource_http_error", True, False),
+            (400, {"error": {
+                "errorCode": "PRS.MissingParameter",
+                "message": "Required SPC missing",
+            }}, "resource_http_error", True, False),
+            (200, {"errorsByResource": {"FairPlayLicense": {
+                "errorCode": "fixture-private-code",
+                "message": "Unknown resource; private-diagnostic-value",
+            }}}, "license_resource_error_observed", False, False),
+            (200, resource_body(), "license_resource_not_observed", False, False),
+            (200, {"fairPlayLicense": {"license": "fixture-private-opaque-response"}},
+             "license_resource_object_observed", False, True),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            for status, payload, expected, challenge, present in fixtures:
+                with self.subTest(expected=expected):
+                    api = ScriptedAPI([(status, payload)])
+                    media = ScriptedMedia({})
+                    result = probe.inspect_material(api, media, active, Path(folder) / "session.json",
+                                                    item(), "Feature", license_resource_probe=True)
+                    self.assertEqual(result["requested_profile"], "apple_hls_license_resource_probe")
+                    self.assertEqual(result["result"], expected)
+                    self.assertEqual(result["hls"]["sample_scope"], "not_requested")
+                    self.assertEqual(result["resources"]["schema"], [])
+                    observation = result["resources"]["license_resource_observation"]
+                    self.assertEqual(observation["challenge_mentioned"], challenge)
+                    self.assertEqual(observation["license_resource_present"], present)
+                    if challenge:
+                        self.assertTrue(observation["missing_or_required_mentioned"])
+                        self.assertEqual(observation["recognized_error_codes"], ["PRS.MissingParameter"])
+                    self.assertEqual(media.requests, [])
+                    self.assertEqual(len(api.requests), 1)
+                    self.assertEqual(api.requests[0][-1], b"")
+                    serialized = json.dumps(result)
+                    for value in (active.access_token, active.refresh_token, active.device_id,
+                                  MASTER_URL, CATALOG_ID, "private-diagnostic-value",
+                                  "fixture-private-code", "fixture-private-opaque-response"):
+                        self.assertNotIn(value, serialized)
+
+    def test_license_resource_probe_cli_never_initializes_media_transport(self):
+        active = session()
+        api = ScriptedAPI([
+            (200, {"territoryConfig": {"avMarketplace": login.MARKETPLACE_DE}}),
+            (200, {}),
+        ])
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "session.json"
+            library_path = Path(folder) / "library.json"
+            report_path = Path(folder) / "probe.json"
+            login.save_session(session_path, active)
+            library_path.write_text(json.dumps(library(item())), encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(probe.login, "Transport", return_value=api), \
+                    patch.object(probe, "MediaTransport", side_effect=AssertionError("unexpected media transport")), \
+                    contextlib.redirect_stdout(output):
+                result = probe.main(["--title", TITLE, "--material", "Feature", "--license-resource-probe",
+                                     "--session", str(session_path), "--library", str(library_path),
+                                     "--output", str(report_path)])
+            self.assertEqual(result, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(report["materials"]), 1)
+            self.assertEqual(report["materials"][0]["result"], "license_resource_not_observed")
+            self.assertEqual(len(api.requests), 2)
+            self.assertEqual(api.requests[-1][-1], b"")
+            self.assertEqual(parse_qs(urlsplit(api.requests[-1][2]).query)["desiredResources"], ["FairPlayLicense"])
+
     def test_schema_includes_heterogeneous_array_fields_without_source_values(self):
         active = session()
         secret_key = "private-dynamic-url-set-id"

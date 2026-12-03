@@ -70,10 +70,11 @@ def select_title(document, title):
     return dict(next(iter(matches.values())))
 
 
-def build_resource_request(session, item, material, *, certificate_resource=False):
-    """Match the original HLS profile or the current native Feature certificate experiment."""
+def build_resource_request(session, item, material, *, certificate_resource=False, license_resource_probe=False):
+    """Match the HLS profiles or perform one challenge-free resource recognition probe."""
     if (material not in {"Feature", "Trailer"}
-            or (certificate_resource and material != "Feature") or not _valid_id(item.get("id"))
+            or ((certificate_resource or license_resource_probe) and material != "Feature")
+            or (certificate_resource and license_resource_probe) or not _valid_id(item.get("id"))
             or str(item.get("contentType", "")).upper() not in {"MOVIE", "FEATURE"}
             or session.marketplace != login.MARKETPLACE_DE
             or not re.fullmatch(r"[a-f0-9]{32}", session.device_id)):
@@ -92,6 +93,11 @@ def build_resource_request(session, item, material, *, certificate_resource=Fals
     }
     if certificate_resource:
         fields["desiredResources"] += ",FairPlayApplicationCertificate"
+    elif license_resource_probe:
+        # Hypothesis only: the observed Safari response has a fairPlayLicense
+        # object; its existence does not establish a legacy resource name.
+        # This recognition probe contains no SPC and never consumes a license.
+        fields["desiredResources"] = "FairPlayLicense"
     headers = {
         **login.BASE_HEADERS, "Content-Type": "application/x-www-form-urlencoded",
         "Authorization": "Bearer " + session.access_token,
@@ -372,21 +378,70 @@ class MediaTransport:
         raise login.FlowError("hls", "redirect_limit")
 
 
-def inspect_material(api, media, session, session_path, item, material, *, certificate_resource=False):
+def _license_resource_observation(document):
+    """Fixed-vocabulary observations only, never serialize a license or server error text."""
+    root = document if isinstance(document, dict) else {}
+    resource = root.get("fairPlayLicense")
+    resource_present = resource is not None
+    errors = root.get("errorsByResource")
+    errors = errors if isinstance(errors, dict) else {}
+    specific = errors.get("FairPlayLicense")
+    if specific is None:
+        specific = errors.get("fairPlayLicense")
+    wrapped_error = resource.get("error") if isinstance(resource, dict) else None
+    observed_errors = [value for value in (root.get("error"), specific, wrapped_error)
+                       if value is not None]
+    allowed_codes = {
+        "PRS.NoRights", "PRS.InvalidRequest", "PRS.InvalidParameter", "PRS.MissingParameter",
+        "PRS.UnsupportedResource", "PRS.InvalidArgument", "PRS.InvalidClient",
+        "PRS.InvalidDevice", "PRS.NotAuthorized", "PRS.AccessDenied",
+        "InvalidRequest", "InvalidParameter", "MissingParameter", "UnsupportedResource",
+        "InvalidArgument", "AccessDenied", "Unauthorized", "Forbidden",
+    }
+    codes, phrases = set(), []
+    for value in observed_errors:
+        if isinstance(value, dict):
+            for field in ("errorCode", "code", "errorType"):
+                code = value.get(field)
+                if isinstance(code, str) and code in allowed_codes:
+                    codes.add(code)
+            for field in ("errorCode", "code", "errorType", "message", "errorMessage", "description"):
+                text = value.get(field)
+                if isinstance(text, str):
+                    phrases.append(text[:4096].casefold())
+        elif isinstance(value, str):
+            phrases.append(value[:4096].casefold())
+    combined = " ".join(phrases)
+    return {
+        "license_resource_present": resource_present,
+        "resource_specific_error_present": specific is not None or wrapped_error is not None,
+        "service_error_present": bool(observed_errors),
+        "recognized_error_codes": sorted(codes),
+        "challenge_mentioned": bool(re.search(r"challenge|\bspc\b", combined)),
+        "missing_or_required_mentioned": any(word in combined for word in ("missing", "required", "mandatory")),
+        "unsupported_or_unknown_mentioned": any(word in combined for word in ("unsupported", "unknown", "not supported", "unrecognized")),
+        "authorization_mentioned": any(word in combined for word in ("authoriz", "entitlement", "no rights", "norights", "access denied", "forbidden")),
+    }
+
+
+def inspect_material(api, media, session, session_path, item, material, *,
+                     certificate_resource=False, license_resource_probe=False):
     report = {
         "material": material,
-        "requested_profile": ("apple_hls_certificate_experiment" if certificate_resource
+        "requested_profile": ("apple_hls_license_resource_probe" if license_resource_probe
+                              else "apple_hls_certificate_experiment" if certificate_resource
                               else "apple_hls_experiment"),
         "resources": {"http_status": None, "attempt_http_statuses": [], "schema": [],
                       "schema_truncated": False, "manifest_source_path": None},
-        "hls": {"sample_scope": ("not_requested" if certificate_resource else "root_and_one_variant"),
+        "hls": {"sample_scope": ("not_requested" if certificate_resource or license_resource_probe else "root_and_one_variant"),
                 "root": None, "variant": None},
     }
     private = [session.access_token, session.refresh_token, session.device_id, item.get("id")]
     try:
         for attempt in range(2):
             url, headers, body = build_resource_request(
-                session, item, material, certificate_resource=certificate_resource)
+                session, item, material, certificate_resource=certificate_resource,
+                license_resource_probe=license_resource_probe)
             response = api.request("playback_resources", "POST", url, headers, body)
             report["resources"]["http_status"] = response.status
             report["resources"]["attempt_http_statuses"].append(response.status)
@@ -399,6 +454,20 @@ def inspect_material(api, media, session, session_path, item, material, *, certi
             document = json.loads(response.body)
         except (ValueError, UnicodeError, RecursionError):
             report["result"] = "resource_invalid_json" if 200 <= response.status < 300 else "resource_http_error"
+            return report
+        if license_resource_probe:
+            # Even if the service unexpectedly returns a license, do not inspect,
+            # decode, persist, export or pass its contents to a media player.
+            observation = _license_resource_observation(document)
+            report["resources"]["license_resource_observation"] = observation
+            if not 200 <= response.status < 300:
+                report["result"] = "resource_http_error"
+            elif observation["service_error_present"]:
+                report["result"] = "license_resource_error_observed"
+            elif observation["license_resource_present"]:
+                report["result"] = "license_resource_object_observed"
+            else:
+                report["result"] = "license_resource_not_observed"
             return report
         shape = resource_shape(document, private)
         report["resources"].update(schema=shape["schema"], schema_truncated=shape["truncated"],
@@ -493,14 +562,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Bereinigte HLS-/FairPlay-Metadaten mit bestehender Mac-Gerätesitzung lesen.")
     parser.add_argument("--title", required=True, help="Exakter Filmtitel einschließlich Editionszusatz.")
     parser.add_argument("--material", choices=("Feature", "Trailer", "both"), default="both")
-    parser.add_argument("--certificate-resource", action="store_true",
-                        help="Match the native Feature certificate request; inspect response structure only.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--certificate-resource", action="store_true",
+                      help="Match the native Feature certificate request; inspect response structure only.")
+    mode.add_argument("--license-resource-probe", action="store_true",
+                      help="Probe recognition of the hypothesized FairPlayLicense resource without a challenge.")
     parser.add_argument("--session", type=Path, default=login.default_session_path())
     parser.add_argument("--library", type=Path, help="Vorhandener library.json-Export neben der Sitzungsdatei.")
     parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/prime-playback-report.json")
     args = parser.parse_args(argv)
-    if args.certificate_resource and args.material != "Feature":
-        parser.error("--certificate-resource requires --material Feature")
+    if (args.certificate_resource or args.license_resource_probe) and args.material != "Feature":
+        parser.error("resource diagnostic modes require --material Feature")
     library_path = args.library or args.session.parent / "library.json"
     try:
         _title(args.title)
@@ -527,11 +599,12 @@ def main(argv=None):
                           "unique_match": True, "library_source": source},
             "materials": [],
         }
-        media = None if args.certificate_resource else MediaTransport()
+        media = None if args.certificate_resource or args.license_resource_probe else MediaTransport()
         materials = ("Feature", "Trailer") if args.material == "both" else (args.material,)
         for material in materials:
             result = inspect_material(api, media, session, args.session, item, material,
-                                      certificate_resource=args.certificate_resource)
+                                      certificate_resource=args.certificate_resource,
+                                      license_resource_probe=args.license_resource_probe)
             document["materials"].append(result)
             login.report("playback_inspect", material=material, result=result["result"],
                          http=result["resources"]["http_status"])
