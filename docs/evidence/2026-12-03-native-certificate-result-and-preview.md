@@ -8,4 +8,17 @@ Der GitHub-Prüflauf 47017797801 zum vorigen Commit scheiterte an einer veraltet
 
 **Getrennter Vorschaupfad:** Die vorherige Mac-Diagnose erhielt für Trailer und Feature je gültige HLS-Playlists, beim Trailer 98,9738 s und keine Schlüssel-Tags in der geprüften Variante. Der neue Button `Trailer abspielen` nutzt ausschließlich `videoMaterialType=Trailer`, dieselbe registrierte Session und die vom Server gelieferte aktuelle HTTPS-HLS-Adresse. Die ausgewählte Antwort muss Material und angeforderte Titelkennung bestätigen, einen eindeutigen Legacy-Default-Manifestpfad besitzen und darf keine nichtleere FairPlay-Kennungsmenge enthalten. Er führt keine Schlüssel- oder Lizenzanfrage und keine Veränderung der Medienadresse aus. Die normale AVFoundation-Wiedergabe ohne eigene FairPlay-Konfiguration erzwingt weiterhin jeden vorhandenen Inhaltsschutz; fehlende IDs sind kein Nachweis unverschlüsselter Varianten. Der Player kann bei einem geschützten oder nicht unterstützten Trailer regulär fehlschlagen. Es wird keine Ausweichanfrage für einen Hauptfilm gesendet.
 
-Die bisherigen Diagnosebuttons bleiben erhalten. Die echte Wiedergabe für den Trailer steht noch als physischer Gerätetest aus; der Hauptfilm bleibt ausdrücklich nicht angeschlossen. Neue synthetische Tests prüfen die Material-/Titelbindung, fehlende oder falsche URL-Sets, Schutzkennungen, HTTPS-CDN-Ziel und Abbruch nach Abmeldung. Der Simulator-Bedienungstest nutzt einen bewusst fehlschlagenden lokalen Vorschaukontext ohne Netzwerk.
+Die bisherigen Diagnosebuttons bleiben erhalten. Neue synthetische Tests prüfen die Material-/Titelbindung, fehlende oder falsche URL-Sets, Schutzkennungen, HTTPS-CDN-Ziel und Abbruch nach Abmeldung. Der Simulator-Bedienungstest nutzt einen bewusst fehlschlagenden lokalen Vorschaukontext ohne Netzwerk.
+
+## Bestätigter Trailerstart
+
+Am 03.12.2026 bestätigte der Nutzer: „Trailer abspielen für 21 Bridges funktioniert“. Der GitHub-Prüflauf 47020076364 für `579a8b3` ist vollständig erfolgreich (Swift-Prüfungen, Simulator- und Gerätebuild, Konto-/Bibliotheks-/Detail-UI-Tests). Der konkrete Nutzerbericht bestätigt erstmals den Trailerstart aus der nativen Amazon-Bibliothek ohne Safari-Relay. Eine vollständige Messung weiterer Titel, Laufzeit, Bildqualität oder Audioformate liegt nicht vor. Der Hauptfilmstart ist weiterhin nicht angeschlossen.
+
+## Eng begrenzte Antwortdiagnose
+
+Der frühere vollständige Mac-Bericht wurde mit dem HLS-Basisprofil erzeugt, nicht mit der zusätzlichen Zertifikatsressource. Der native Gerätetest meldete bei der zusätzlichen Anforderung weiterhin „FairPlay-Zertifikat: nein“, prüfte aber ausschließlich den bekannten modernen Zertifikatsfeldpfad.
+
+Der vorhandene Python-Helfer erhält deshalb einen expliziten Modus `--material Feature --certificate-resource`. Dieser bildet genau den bereits auf dem Apple TV ausgeführten Ressourcenrequest nach und gibt dessen bereinigte JSON-Struktur aus. Die Auswertung nennt mögliche Zertifikats-/Lizenz-/Handoff-Felder einschließlich etwaiger Fehlerstrukturen. Die frühere HLS-Playlistmessung wird nicht wiederholt. Kein neuer Geräte- oder Clienttyp, kein neues Login, keine zusätzliche Lizenzanfrage, keine Mediendaten oder Schlüsselwerte im Bericht. Die Mac-Sitzung ist weiterhin eine separate Registrierung; ihr Ergebnis muss entsprechend eingeordnet werden.
+
+Ein erfolgreicher HTTP-Aufruf oder ein Feldname allein ersetzt weder ein gültiges Zertifikat noch einen vom Anbieter autorisierten Lizenztransport. Falls diese Antwort keine passende Ressource liefert, ist aus dem bisherigen Gerätevertrag kein weiterer konkreter FairPlay-Lizenzrequest ableitbar. Es werden dann nicht beliebig weitere Requestnamen, Geräteprofile oder Zertifikate ausprobiert.
+

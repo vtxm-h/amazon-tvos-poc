@@ -70,9 +70,10 @@ def select_title(document, title):
     return dict(next(iter(matches.values())))
 
 
-def build_resource_request(session, item, material):
-    """Same HLS/FAIRPLAY experiment and resources as PrimeDevicePlayback.swift."""
-    if (material not in {"Feature", "Trailer"} or not _valid_id(item.get("id"))
+def build_resource_request(session, item, material, *, certificate_resource=False):
+    """Match the original HLS profile or the current native Feature certificate experiment."""
+    if (material not in {"Feature", "Trailer"}
+            or (certificate_resource and material != "Feature") or not _valid_id(item.get("id"))
             or str(item.get("contentType", "")).upper() not in {"MOVIE", "FEATURE"}
             or session.marketplace != login.MARKETPLACE_DE
             or not re.fullmatch(r"[a-f0-9]{32}", session.device_id)):
@@ -89,6 +90,8 @@ def build_resource_request(session, item, material):
         "supportedDRMKeyScheme": "DUAL_KEY", "deviceVideoCodecOverride": "H264",
         "deviceHdrFormatsOverride": "None", "deviceVideoQualityOverride": "HD",
     }
+    if certificate_resource:
+        fields["desiredResources"] += ",FairPlayApplicationCertificate"
     headers = {
         **login.BASE_HEADERS, "Content-Type": "application/x-www-form-urlencoded",
         "Authorization": "Bearer " + session.access_token,
@@ -369,17 +372,21 @@ class MediaTransport:
         raise login.FlowError("hls", "redirect_limit")
 
 
-def inspect_material(api, media, session, session_path, item, material):
+def inspect_material(api, media, session, session_path, item, material, *, certificate_resource=False):
     report = {
-        "material": material, "requested_profile": "apple_hls_experiment",
+        "material": material,
+        "requested_profile": ("apple_hls_certificate_experiment" if certificate_resource
+                              else "apple_hls_experiment"),
         "resources": {"http_status": None, "attempt_http_statuses": [], "schema": [],
                       "schema_truncated": False, "manifest_source_path": None},
-        "hls": {"sample_scope": "root_and_one_variant", "root": None, "variant": None},
+        "hls": {"sample_scope": ("not_requested" if certificate_resource else "root_and_one_variant"),
+                "root": None, "variant": None},
     }
-    private = [session.access_token, session.refresh_token, session.device_id]
+    private = [session.access_token, session.refresh_token, session.device_id, item.get("id")]
     try:
         for attempt in range(2):
-            url, headers, body = build_resource_request(session, item, material)
+            url, headers, body = build_resource_request(
+                session, item, material, certificate_resource=certificate_resource)
             response = api.request("playback_resources", "POST", url, headers, body)
             report["resources"]["http_status"] = response.status
             report["resources"]["attempt_http_statuses"].append(response.status)
@@ -396,16 +403,29 @@ def inspect_material(api, media, session, session_path, item, material):
         shape = resource_shape(document, private)
         report["resources"].update(schema=shape["schema"], schema_truncated=shape["truncated"],
                                    redacted_keys=shape["redacted_keys"])
+        if certificate_resource:
+            # Paths and types only: never copy certificate bytes, license data,
+            # unknown response values, or session credentials into the report.
+            candidates = {"certificate", "license", "handoff", "envelope", "sessionization"}
+            report["resources"]["certificate_or_license_fields"] = [
+                entry for entry in shape["schema"]
+                if any(term in entry["path"].casefold() for term in candidates)
+            ]
         if not 200 <= response.status < 300:
             report["result"] = "resource_http_error"
             return report
         manifest, path = select_manifest(document)
         report["resources"]["manifest_source_path"] = path
         if manifest is None:
-            report["result"] = "manifest_missing"
+            report["result"] = "resource_metadata_read" if certificate_resource else "manifest_missing"
             return report
         extension = urllib.parse.urlsplit(manifest).path.lower().rsplit(".", 1)[-1]
         report["resources"]["manifest_format"] = "hls" if extension == "m3u8" else "dash" if extension == "mpd" else "other"
+        if certificate_resource:
+            # The existing live report already verified the HLS playlists.
+            # Do not download playlists again in this comparison.
+            report["result"] = "resource_metadata_read"
+            return report
         if extension != "m3u8":
             report["result"] = "non_hls_manifest"
             return report
@@ -473,10 +493,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Bereinigte HLS-/FairPlay-Metadaten mit bestehender Mac-Gerätesitzung lesen.")
     parser.add_argument("--title", required=True, help="Exakter Filmtitel einschließlich Editionszusatz.")
     parser.add_argument("--material", choices=("Feature", "Trailer", "both"), default="both")
+    parser.add_argument("--certificate-resource", action="store_true",
+                        help="Match the native Feature certificate request; inspect response structure only.")
     parser.add_argument("--session", type=Path, default=login.default_session_path())
     parser.add_argument("--library", type=Path, help="Vorhandener library.json-Export neben der Sitzungsdatei.")
     parser.add_argument("--output", type=Path, default=Path.home() / "Downloads/prime-playback-report.json")
     args = parser.parse_args(argv)
+    if args.certificate_resource and args.material != "Feature":
+        parser.error("--certificate-resource requires --material Feature")
     library_path = args.library or args.session.parent / "library.json"
     try:
         _title(args.title)
@@ -503,10 +527,11 @@ def main(argv=None):
                           "unique_match": True, "library_source": source},
             "materials": [],
         }
-        media = MediaTransport()
+        media = None if args.certificate_resource else MediaTransport()
         materials = ("Feature", "Trailer") if args.material == "both" else (args.material,)
         for material in materials:
-            result = inspect_material(api, media, session, args.session, item, material)
+            result = inspect_material(api, media, session, args.session, item, material,
+                                      certificate_resource=args.certificate_resource)
             document["materials"].append(result)
             login.report("playback_inspect", material=material, result=result["result"],
                          http=result["resources"]["http_status"])

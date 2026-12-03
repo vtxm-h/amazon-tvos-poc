@@ -1,0 +1,21 @@
+name: Prime device helper checks
+
+on:
+  push:
+    branches: [feature/native-device-library]
+    paths:
+      - 'Tools/PrimeDeviceLogin/*.py'
+      - '.github/workflows/prime-device-python.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Offline Python tests
+        run: python3 -m unittest discover -s Tools/PrimeDeviceLogin -p 'test_*.py' -v

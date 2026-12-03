@@ -151,6 +151,80 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                 self.assertNotIn(active.refresh_token, url + str(headers))
                 self.assertNotIn("License", query["desiredResources"][0])
 
+    def test_certificate_request_changes_only_the_existing_feature_resource_list(self):
+        active = session()
+        plain, headers, body = probe.build_resource_request(active, item(), "Feature")
+        cert, cert_headers, cert_body = probe.build_resource_request(
+            active, item(), "Feature", certificate_resource=True)
+        a = parse_qs(urlsplit(plain).query)
+        b = parse_qs(urlsplit(cert).query)
+        self.assertEqual({key for key in a if a[key] != b[key]}, {"desiredResources"})
+        self.assertEqual(b["desiredResources"], [a["desiredResources"][0] + ",FairPlayApplicationCertificate"])
+        self.assertEqual((headers, body), (cert_headers, cert_body))
+        self.assertEqual(urlsplit(plain).path, urlsplit(cert).path)
+        with self.assertRaises(login.FlowError):
+            probe.build_resource_request(active, item(), "Trailer", certificate_resource=True)
+
+    def test_certificate_mode_reports_fields_without_media_or_private_values(self):
+        active = session()
+        payload = resource_body()
+        payload["fairPlayApplicationCertificate"] = {
+            "result": {"encodedApplicationCertificate": "fixture-private-certificate"}
+        }
+        payload["otherLicenseShape"] = {"privateValue": "fixture-private-license"}
+        payload["sessionization"] = {"sessionHandoffToken": "fixture-private-handoff"}
+        api = ScriptedAPI([
+            (200, {"territoryConfig": {"avMarketplace": login.MARKETPLACE_DE}}),
+            (200, payload),
+        ])
+        with tempfile.TemporaryDirectory() as folder:
+            session_path = Path(folder) / "session.json"
+            library_path = Path(folder) / "library.json"
+            report_path = Path(folder) / "certificate-report.json"
+            login.save_session(session_path, active)
+            library_path.write_text(json.dumps(library(item())), encoding="utf-8")
+            output = io.StringIO()
+            with patch.object(probe.login, "Transport", return_value=api), \
+                    patch.object(probe, "MediaTransport", side_effect=AssertionError("unexpected media transport")), \
+                    contextlib.redirect_stdout(output):
+                result = probe.main(["--title", TITLE, "--material", "Feature",
+                                     "--certificate-resource", "--session", str(session_path),
+                                     "--library", str(library_path), "--output", str(report_path)])
+            self.assertEqual(result, 0)
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            feature = report["materials"][0]
+            self.assertEqual(feature["requested_profile"], "apple_hls_certificate_experiment")
+            self.assertEqual(feature["result"], "resource_metadata_read")
+            self.assertEqual(feature["hls"], {"sample_scope": "not_requested", "root": None, "variant": None})
+            candidates = {entry["path"] for entry in feature["resources"]["certificate_or_license_fields"]}
+            self.assertIn("$.fairPlayApplicationCertificate.result.encodedApplicationCertificate", candidates)
+            self.assertIn("$.otherLicenseShape.privateValue", candidates)
+            self.assertIn("$.sessionization.sessionHandoffToken", candidates)
+            serialized = json.dumps(report) + output.getvalue()
+            for value in (MASTER_URL, active.access_token, active.refresh_token, active.device_id,
+                          CATALOG_ID, "fixture-private-certificate", "fixture-private-license",
+                          "fixture-private-handoff"):
+                self.assertNotIn(value, serialized)
+            self.assertEqual(len(api.requests), 2)
+            query = parse_qs(urlsplit(api.requests[-1][2]).query)
+            self.assertEqual(query["videoMaterialType"], ["Feature"])
+            self.assertTrue(query["desiredResources"][0].endswith(",FairPlayApplicationCertificate"))
+
+    def test_certificate_mode_retains_response_shape_when_manifest_is_missing(self):
+        active = session()
+        payload = {"errorsByResource": {"FairPlayApplicationCertificate": {"errorCode": "fixture-private-code"}}}
+        api = ScriptedAPI([(200, payload)])
+        media = ScriptedMedia({})
+        with tempfile.TemporaryDirectory() as folder:
+            result = probe.inspect_material(api, media, active, Path(folder) / "session.json",
+                                            item(), "Feature", certificate_resource=True)
+        self.assertEqual(result["resources"]["http_status"], 200)
+        self.assertEqual(result["result"], "resource_metadata_read")
+        self.assertTrue(result["resources"]["certificate_or_license_fields"])
+        self.assertIsNone(result["resources"]["manifest_source_path"])
+        self.assertEqual(media.requests, [])
+        self.assertNotIn("fixture-private-code", json.dumps(result))
+
     def test_schema_includes_heterogeneous_array_fields_without_source_values(self):
         active = session()
         secret_key = "private-dynamic-url-set-id"
