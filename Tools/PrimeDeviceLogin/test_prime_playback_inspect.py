@@ -229,6 +229,68 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                       "private-wrapper-value", "private-unknown-value"):
             self.assertNotIn(value, serialized)
 
+    def test_library_action_metadata_preserves_distinct_entitlement_and_consumability(self):
+        active = session()
+        def action(entitlement, consumable, quality="SD"):
+            return {
+                "videoMaterialType": "Feature",
+                "playbackId": "fixture-private-offer",
+                "userPlaybackMetadata": {
+                    "offerAsin": "fixture-private-offer",
+                    "videoSourceId": "fixture-private-source",
+                    "consumptionType": "STREAM", "videoQuality": quality,
+                    "playbackResolution": "RES_576P", "consumable": consumable,
+                },
+                "userEntitlementMetadata": {
+                    "entitlementType": entitlement, "isRentalClockStarted": None,
+                    "windowEnd": 1999999999,
+                },
+            }
+        payload = {"resource": {
+            "title": TITLE, "titleId": CATALOG_ID,
+            "playbackActions": [
+                action("PRIME_SUBSCRIPTION", True),
+                action("FREE", True),
+                action("PURCHASE", False, "HD"),
+                action("fixture-private-category", "true", "fixture-private-quality"),
+                {"videoMaterialType": "Trailer"},
+            ],
+        }}
+        api = ScriptedAPI([(200, payload)])
+        with tempfile.TemporaryDirectory() as folder:
+            report = probe.inspect_detail(api, active, Path(folder) / "session.json", item())
+        self.assertEqual(len(api.requests), 1)
+        self.assertEqual(api.requests[0][1], "GET")
+        summary = report["metadata"]["library_action_metadata"]
+        self.assertTrue(summary["complete"])
+        observations = summary["actions"]
+        self.assertEqual([entry["entitlement_type"] for entry in observations],
+                         ["PRIME_SUBSCRIPTION", "FREE", "PURCHASE", "unclassified", None])
+        self.assertEqual([entry["consumable"] for entry in observations],
+                         [True, True, False, None, None])
+        self.assertEqual(observations[0]["identifiers"], {
+            "playback_id_present": True, "offer_asin_present": True,
+            "video_source_id_present": True, "playback_id_equals_offer_asin": True,
+            "playback_id_equals_title_id": False, "playback_id_equals_video_source_id": False,
+        })
+        self.assertEqual(observations[0]["consumption_type"], "STREAM")
+        self.assertEqual(observations[0]["playback_resolution"], "RES_576P")
+        self.assertEqual(observations[2]["video_quality"], "HD")
+        self.assertEqual(observations[3]["video_quality"], "unclassified")
+        self.assertIsNone(observations[4]["identifiers"]["playback_id_equals_offer_asin"])
+        self.assertTrue(observations[0]["rental_metadata"]["window_end_present"])
+        serialized = json.dumps(report)
+        for private in (CATALOG_ID, "fixture-private-offer", "fixture-private-source",
+                        "fixture-private-category", "fixture-private-quality", "1999999999"):
+            self.assertNotIn(private, serialized)
+
+    def test_library_action_metadata_handles_missing_and_bounded_actions(self):
+        self.assertFalse(probe._library_action_metadata({})["action_array_present"])
+        summary = probe._library_action_metadata({"playbackActions": [None] * 101})
+        self.assertFalse(summary["complete"])
+        self.assertEqual(len(summary["actions"]), 100)
+        self.assertEqual(summary["actions"][0]["result"], "unrecognized_action")
+
     def test_detail_metadata_distinguishes_absence_unconfirmed_and_failed_response(self):
         active = session()
         cases = [
@@ -256,6 +318,8 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                         self.assertTrue(report["metadata"]["scan_complete"])
                         self.assertFalse(report["metadata"]["playback_envelope_field_present"])
                         self.assertFalse(report["metadata"]["session_handoff_field_present"])
+                        if identity == "unconfirmed":
+                            self.assertIsNone(report["metadata"]["library_action_metadata"])
                     else:
                         self.assertIsNone(report["metadata"])
                     self.assertEqual(len(api.requests), 1)

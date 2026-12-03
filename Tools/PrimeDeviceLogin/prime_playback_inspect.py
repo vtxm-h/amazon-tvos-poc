@@ -151,6 +151,9 @@ _DETAIL_PLAYBACK_FIELDS = (
     "playbackParameters", "playbackInfo", "playbackDetails",
     "playbackUrl", "playbackUrls", "isTrailerAvailable", "trailerAction",
     "primeAcquisitionActions", "transactionalAcquisitionActions",
+    "offerAsin", "videoSourceId", "consumable", "consumptionType", "videoQuality",
+    "isRentalClockStarted", "rentalTermHoursToPlayback", "rentalTermHoursToStart",
+    "windowStart", "windowEnd",
 )
 _DETAIL_FIELD_NAMES = {name.casefold(): name for name in _DETAIL_PLAYBACK_FIELDS}
 _DETAIL_PATH_NAMES = {
@@ -180,6 +183,92 @@ def _detail_identity(resource, item):
     if any(key in known and known[key] != value for key, value in returned.items()):
         return "mismatched"
     return "unconfirmed"
+
+
+# A small display vocabulary, not a recovered service enum or authorization
+# mapping. PRIME_SUBSCRIPTION, FREE, STREAM, SD and RES_576P were observed
+# in the eight published ScriptGod actions. Other ordinary labels below
+# are recognized only if actually returned; unknown values are never copied.
+_LIBRARY_ACTION_ENUMS = {
+    "material_type": {"Feature", "Trailer", "Episode", "Live"},
+    "entitlement_type": {
+        "PRIME_SUBSCRIPTION", "FREE", "PURCHASE", "PURCHASED", "RENTAL",
+        "RENT", "SUBSCRIPTION", "TVOD_PURCHASE", "TVOD_RENTAL",
+        "EST", "TVOD", "SVOD", "AVOD", "OWNED", "NONE", "NOT_ENTITLED",
+    },
+    "consumption_type": {"STREAM", "DOWNLOAD", "STREAMING"},
+    "video_quality": {"SD", "HD", "UHD", "FHD", "4K"},
+    "playback_resolution": {
+        "RES_240P", "RES_360P", "RES_480P", "RES_540P", "RES_576P",
+        "RES_720P", "RES_1080P", "RES_1440P", "RES_2160P",
+    },
+}
+
+
+def _library_category(value, category):
+    if value is None:
+        return None
+    return value if isinstance(value, str) and value in _LIBRARY_ACTION_ENUMS[category] else "unclassified"
+
+
+def _nonempty_identifier(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _identifier_equal(left, right):
+    if not (_nonempty_identifier(left) and _nonempty_identifier(right)):
+        return None
+    return left == right
+
+
+def _library_action_metadata(resource):
+    """Describe ordinary library metadata; never infer or change access rights."""
+    actions = resource.get("playbackActions")
+    if not isinstance(actions, list):
+        return {"action_array_present": False, "complete": False, "actions": []}
+    observations = []
+    for index, action in enumerate(actions[:100]):
+        if not isinstance(action, dict):
+            observations.append({"index": index, "result": "unrecognized_action"})
+            continue
+        playback = action.get("userPlaybackMetadata")
+        entitlement = action.get("userEntitlementMetadata")
+        playback = playback if isinstance(playback, dict) else {}
+        entitlement = entitlement if isinstance(entitlement, dict) else {}
+        playback_id = action.get("playbackId")
+        offer_asin = playback.get("offerAsin")
+        source_id = playback.get("videoSourceId")
+        consumable = playback.get("consumable")
+        observations.append({
+            "index": index,
+            "result": "metadata_observed",
+            "material_type": _library_category(action.get("videoMaterialType"), "material_type"),
+            "entitlement_type": _library_category(entitlement.get("entitlementType"), "entitlement_type"),
+            "consumption_type": _library_category(playback.get("consumptionType"), "consumption_type"),
+            "consumable": consumable if isinstance(consumable, bool) else None,
+            "video_quality": _library_category(playback.get("videoQuality"), "video_quality"),
+            "playback_resolution": _library_category(playback.get("playbackResolution"), "playback_resolution"),
+            "identifiers": {
+                "playback_id_present": _nonempty_identifier(playback_id),
+                "offer_asin_present": _nonempty_identifier(offer_asin),
+                "video_source_id_present": _nonempty_identifier(source_id),
+                "playback_id_equals_offer_asin": _identifier_equal(playback_id, offer_asin),
+                "playback_id_equals_title_id": _identifier_equal(playback_id, resource.get("titleId")),
+                "playback_id_equals_video_source_id": _identifier_equal(playback_id, source_id),
+            },
+            "rental_metadata": {
+                "rental_clock_state_present": isinstance(entitlement.get("isRentalClockStarted"), bool),
+                "playback_term_present": entitlement.get("rentalTermHoursToPlayback") is not None,
+                "start_term_present": entitlement.get("rentalTermHoursToStart") is not None,
+                "window_start_present": entitlement.get("windowStart") is not None,
+                "window_end_present": entitlement.get("windowEnd") is not None,
+            },
+        })
+    return {
+        "action_array_present": True,
+        "complete": len(actions) <= 100,
+        "actions": observations,
+    }
 
 
 def _detail_playback_metadata(document):
@@ -320,6 +409,11 @@ def inspect_detail(api, session, session_path, item):
             report["result"] = "detail_mismatched_title"
             return report
         report["metadata"] = _detail_playback_metadata(document)
+        # Bind the ordinary categorical summary to the already confirmed title.
+        # The structural report still covers a response with an unmapped alias.
+        report["metadata"]["library_action_metadata"] = (
+            _library_action_metadata(resource) if report["identity_status"] == "confirmed" else None
+        )
         report["result"] = "detail_metadata_read"
     except login.FlowError as error:
         report["result"] = "detail_request_error"
