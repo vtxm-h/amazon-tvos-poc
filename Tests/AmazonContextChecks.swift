@@ -98,7 +98,89 @@ enum AmazonContextChecks {
                 $0.event == .playbackContextAvailable || $0.event == .assetLoading || $0.line.contains(marker)
             }) else { throw Failure(code: 61) }
         }
-        return 3 + parserCases.count + stateCases.count + engineCases.count
+        let parityCount = try await resourceParserParity()
+        return 3 + parserCases.count + stateCases.count + engineCases.count + parityCount
+    }
+
+    /// The diagnostic request receives the very same bytes as the authorized-source fixture.
+    /// No credentials, manifest fetch, key request or license transport is used.
+    private static func resourceParserParity() async throws -> Int {
+        let title = LibraryTitle(id: LibraryID("parity"), kind: .movie, title: "Parser fixture",
+                                 originalTitle: nil, releaseYear: nil, edition: nil, synopsis: nil,
+                                 durationMinutes: nil, poster: nil, providerIDs: nil, parentID: nil,
+                                 number: nil, entitlement: .unknown, playbackAvailability: .unknown,
+                                 amazonCatalogID: "fixture-title")
+        let nested = try fixture()
+        let legacy = try legacyFixture()
+        func object(_ data: Data) throws -> [String: Any] {
+            guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw Failure(code: 70)
+            }
+            return result
+        }
+        let legacyObject = try object(legacy)
+        func replace(_ values: [String: Any]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: legacyObject.merging(values) { _, value in value })
+        }
+        func singleSet(keys: [String]) throws -> Data {
+            try replace(["playbackUrls": ["urlSets": ["only": ["urls": ["manifest": [
+                "url": url, "fairplayKeyIds": keys
+            ]]]]]])
+        }
+
+        typealias Outcome = PrimeDevicePlayback.Report.Outcome
+        // Expected resource outcome, certificate readability, selected-key usability and context rejection.
+        let cases: [(Data, Outcome, Bool?, Bool, AmazonContextError?)] = [
+            (legacy, .resourcesReturned, true, true, nil),
+            (nested, .resourcesReturned, true, true, nil),
+            (try singleSet(keys: [keyURI]), .resourcesReturned, true, true, nil),
+            (try singleSet(keys: [keyURI, "other"]), .resourcesReturned, true, false, .missingKeyIdentifiers),
+            (try legacyFixture(includeKeys: false), .resourcesReturned, true, false, .missingKeyIdentifiers),
+            (try legacyFixture(includeCertificate: false), .resourcesReturned, nil, true, .invalidCertificate),
+            (try legacyFixture(mixedCertificate: true), .resourcesReturned, nil, true, .invalidCertificate),
+            (try fixture(encodedCertificate: "invalid"), .resourcesReturned, false, true, .invalidCertificate),
+            (try legacyFixture(selectedID: nil), .unrecognizedResponse, true, false, .ambiguousURLSet),
+            (try fixture(selectedID: nil), .unrecognizedResponse, true, false, .ambiguousURLSet),
+            (try replace(["vodPlaybackUrls": try object(nested)["vodPlaybackUrls"]!]),
+             .unrecognizedResponse, true, false, .invalidResponse),
+            (try replace(["errorsByResource": ["playbackUrls": ["errorCode": "PRS.NoRights"]]]),
+             .noRights, true, true, .resourceRejected),
+            (try replace(["errorsByResource": ["fairPlayApplicationCertificate": ["errorCode": "other"]]]),
+             .serviceError, true, true, .resourceRejected),
+            (try replace(["fairPlayApplicationCertificate": ["encodedApplicationCertificate": certificate,
+                          "result": ["unrelated": "extension"]]]), .resourcesReturned, true, true, nil),
+            (try replace(["returnedTitleRendition": ["videoMaterialType": "Trailer"]]),
+             .resourcesReturned, true, true, .featureNotConfirmed),
+            (try replace(["returnedTitleRendition": ["titleId": "amzn1.dv.gti.wrong"]]),
+             .resourcesReturned, true, true, .selectionMismatch),
+            (try replace(["errorsByResource": ["PlaybackUrls": ["errorCode": "PRS.NoRights"]]]),
+             .noRights, true, true, .resourceRejected),
+            (try replace(["fairPlayApplicationCertificate": ["encodedApplicationCertificate": certificate,
+                          "error": ["errorCode": "fixture"]]]), .serviceError, true, true, .resourceRejected)
+        ]
+
+        for (index, test) in cases.enumerated() {
+            let (bytes, outcome, derReadable, hasKeys, rejection) = test
+            let diagnostic = try await PrimeDevicePlayback().probe(for: title, material: .feature,
+                deviceID: String(repeating: "a", count: 32), profile: .appleHLSCertificateExperiment) { _ in
+                PrimeDeviceHTTPResponse(data: bytes, status: 200, url: PrimeDevicePlayback.endpoint)
+            }
+            guard diagnostic.outcome == outcome, diagnostic.certificateDERReadable == derReadable,
+                  diagnostic.hasFairPlayCertificate == (derReadable != nil), diagnostic.hasFairPlayKeyIDs == hasKeys,
+                  diagnostic.manifestFormat == (outcome == .unrecognizedResponse ? .none : .hls)
+            else { throw Failure(code: 71 + index) }
+            if let rejection {
+                try await rejects(provider(bytes), as: rejection, code: 90 + index)
+            } else {
+                let context = try await provider(bytes).playbackContext()
+                guard context.manifestURL.absoluteString == url, let fps = context.fairPlay,
+                      fps.certificate == Data(base64Encoded: certificate),
+                      try fps.contentIdentifier(keyURI) == Data("fixture-provider-mapping".utf8),
+                      (try? fps.contentIdentifier("skd://wrong-origin")) == nil
+                else { throw Failure(code: 110 + index) }
+            }
+        }
+        return cases.count
     }
 
     private static func rejects(_ input: AmazonPlaybackContextProvider, as expected: AmazonContextError, code: Int) async throws {

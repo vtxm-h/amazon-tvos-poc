@@ -183,15 +183,21 @@ def _detail_identity(resource, item):
     known = {key: value for key, value in known.items()
              if key in fields + ("linkAction.titleId",) and isinstance(value, str)} \
         if isinstance(known, dict) else {}
-    if "titleId" not in known and "linkAction.titleId" in known:
-        known["titleId"] = known["linkAction.titleId"]
-    aliases = set(known.values()) | {item["id"]}
     returned = {key: resource[key].strip() for key in fields
                 if isinstance(resource.get(key), str) and resource[key].strip()}
-    if any(value in aliases for value in returned.values()):
-        return "confirmed"
+    if "titleId" not in known and "linkAction.titleId" in known:
+        link = known["linkAction.titleId"]
+        if link == item["id"] and returned.get("titleId", "").startswith("amzn1.dv.gti."):
+            if known.get("id", "").startswith("amzn1.dv.gti."):
+                known["titleId"] = known["id"]
+        else:
+            known["titleId"] = link
     if any(key in known and known[key] != value for key, value in returned.items()):
         return "mismatched"
+    if any(known.get(key) == value for key, value in returned.items()):
+        return "confirmed"
+    if item["id"] in (returned.get("titleId"), returned.get("catalogId")):
+        return "confirmed"
     return "unconfirmed"
 
 
@@ -401,16 +407,19 @@ def inspect_detail(api, session, session_path, item):
         except (ValueError, UnicodeError, RecursionError):
             report["result"] = "detail_invalid_json"
             return report
-        if not isinstance(document, dict) or not isinstance(document.get("resource"), dict):
-            report["result"] = "detail_missing_resource"
-            return report
-        resource = document["resource"]
-        for node in (document, resource):
+        resource = document.get("resource") if isinstance(document, dict) else None
+        season = resource.get("selectedSeason") if isinstance(resource, dict) else None
+        for node in (document, resource, season):
+            if not isinstance(node, dict):
+                continue
             metadata = node.get("metadata")
             if (node.get("error") is not None
-                    or isinstance(metadata, dict) and "errorId" in metadata):
+                    or isinstance(metadata, dict) and metadata.get("errorId") is not None):
                 report["result"] = "detail_service_error"
                 return report
+        if not isinstance(resource, dict):
+            report["result"] = "detail_missing_resource"
+            return report
         if not isinstance(resource.get("title"), str) or not resource["title"].strip():
             report["result"] = "detail_missing_title"
             return report
@@ -1155,6 +1164,9 @@ def inspect_watch_session_comparison(api, session, session_path, item):
     comparison.update(candidate_sent=True, candidate=observed_candidate)
     if not observed_candidate["baseline_resources_confirmed"]:
         comparison["result"] = "candidate_resources_not_confirmed"
+    elif candidate["resources"]["attempt_http_statuses"] != [200]:
+        # A retry after HTTP 401 uses renewed credentials, adding a second variable.
+        comparison.update(result="session_metadata_inconclusive", reason="candidate_session_refreshed")
     elif not observed_control["schema_complete"] or not observed_candidate["schema_complete"]:
         comparison["result"] = "session_metadata_inconclusive"
     else:

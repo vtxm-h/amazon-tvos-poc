@@ -48,18 +48,25 @@ struct PrimeDeviceDetails: Sendable {
         guard response.url.path == Self.endpoint.path else { throw Failure.invalidResponse }
         guard (200..<300).contains(response.status) else { throw Failure.httpStatus(response.status) }
         guard response.data.count <= 4 * 1_024 * 1_024,
-              let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any],
-              let resource = root["resource"] as? [String: Any] else { throw Failure.invalidResponse }
-        let data = title.kind == .season ? (resource["selectedSeason"] as? [String: Any] ?? resource) : resource
-        for node in [root, resource, data] {
-            if let metadata = node["metadata"] as? [String: Any], metadata["errorId"] != nil {
+              let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any]
+        else { throw Failure.invalidResponse }
+        let resource = root["resource"] as? [String: Any]
+        let season = resource?["selectedSeason"] as? [String: Any]
+        for node in [root, resource, season].compactMap({ $0 }) {
+            let metadata = node["metadata"] as? [String: Any]
+            if [node["error"], metadata?["errorId"]].compactMap({ $0 }).contains(where: { !($0 is NSNull) }) {
                 throw Failure.serviceError
             }
         }
+        guard let resource else { throw Failure.invalidResponse }
+        let data = title.kind == .season ? (season ?? resource) : resource
         guard Self.text(data["title"]) != nil else { throw Failure.invalidResponse }
-        try Self.validateIdentity(data, title: title, requested: itemID)
+        let matched = try Self.matchesTitle(data, title: title, requested: itemID)
 
         var result = LibraryTitleDetails(titleID: title.id)
+        if matched, let actions = data["playbackActions"] as? [[String: Any]], actions.count <= 100 {
+            result.playbackOffers = LibraryPlaybackOffers(catalogItemID: itemID, actions: actions.map(Self.offer))
+        }
         result.synopsis = Self.text(data["synopsis"])
         result.releaseYear = Self.releaseYear(data["releaseDate"])
         if let seconds = Self.integer(data["runtimeSeconds"], range: 1...600_000) {
@@ -70,27 +77,63 @@ struct PrimeDeviceDetails: Sendable {
         result.directors = Self.strings(data["directors"])
         if let rating = Self.number(data["imdbRating"]), rating > 0, rating <= 10 { result.imdbRating = rating }
         result.imdbRatingCount = Self.integer(data["imdbRatingCount"], range: 0...1_000_000_000)
-        if let available = data["isTrailerAvailable"] as? NSNumber,
-           CFGetTypeID(available) == CFBooleanGetTypeID() {
-            result.isTrailerAvailable = available.boolValue
-        }
+        result.isTrailerAvailable = Self.boolean(data["isTrailerAvailable"])
         return result
     }
 
-    private static func validateIdentity(_ data: [String: Any], title: LibraryTitle, requested: String) throws {
+    private static func matchesTitle(_ data: [String: Any], title: LibraryTitle, requested: String) throws -> Bool {
         let fields = ["catalogId", "compactGti", "titleId", "id", "asin"]
         let returned = fields.reduce(into: [String: String]()) { values, key in
             if let value = text(data[key]) { values[key] = value }
         }
-        var known = (title.amazonIdentifiers ?? [:]).filter { fields.contains($0.key) }
-        if known["titleId"] == nil { known["titleId"] = title.amazonIdentifiers?["linkAction.titleId"] }
-        let aliases = Set([requested] + Array(known.values) + (title.providerIDs ?? []).map(\.value))
-        if returned.values.contains(where: aliases.contains) { return }
-        // Different namespaces can expose different aliases. Reject a contradiction
-        // in a known field, but do not invent a crosswalk for an unfamiliar alias.
+        let identity = title.detailIdentity
+        var known = identity.identifiers
+        known["titleId"] = identity.knownTitleID(for: returned["titleId"])
         if returned.contains(where: { key, value in known[key].map { $0 != value } ?? false }) {
             throw Failure.mismatchedTitle
         }
+        if returned.contains(where: { key, value in known[key] == value }) { return true }
+        // The mobile detail transform commonly echoes the requested itemId as
+        // titleId. An equal value in an offer, parent or local edition is not that echo.
+        return returned["titleId"] == requested || returned["catalogId"] == requested
+    }
+
+    private static func offer(_ action: [String: Any]) -> LibraryPlaybackOffer {
+        let playback = action["userPlaybackMetadata"] as? [String: Any] ?? [:]
+        let entitlement = action["userEntitlementMetadata"] as? [String: Any] ?? [:]
+        return LibraryPlaybackOffer(
+            material: field(action["videoMaterialType"]), playbackID: field(action["playbackId"], maxBytes: 2_048),
+            offerASIN: field(playback["offerAsin"], maxBytes: 2_048), videoSourceID: field(playback["videoSourceId"], maxBytes: 2_048),
+            entitlementType: field(entitlement["entitlementType"]), consumptionType: field(playback["consumptionType"]),
+            consumable: boolean(playback["consumable"]), videoQuality: field(playback["videoQuality"]),
+            playbackResolution: field(playback["playbackResolution"]),
+            rentalClockStarted: boolean(entitlement["isRentalClockStarted"]),
+            rentalHoursToStart: nonnegativeHours(entitlement["rentalTermHoursToStart"]),
+            rentalHoursToPlay: nonnegativeHours(entitlement["rentalTermHoursToPlayback"]),
+            windowStart: wholeNumber(entitlement["windowStart"]), windowEnd: wholeNumber(entitlement["windowEnd"])
+        )
+    }
+
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
+    }
+
+    private static func field(_ value: Any?, maxBytes: Int = 128) -> String? {
+        guard let value = value as? String, !value.isEmpty, value.utf8.count <= maxBytes,
+              value == value.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+        return value
+    }
+
+    private static func nonnegativeHours(_ value: Any?) -> Int? {
+        guard let value = wholeNumber(value), value >= 0 else { return nil }
+        return Int(exactly: value)
+    }
+
+    private static func wholeNumber(_ value: Any?) -> Int64? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+        return Int64(value.stringValue)
     }
 
     private static func releaseYear(_ value: Any?) -> Int? {

@@ -2,7 +2,15 @@
 
 SwiftUI-App mit einem echten tvOS-Target ab tvOS 17. Die beiden Wiedergabetasten starten je einen öffentlichen Axinom-HLS-Testvektor. Der zweite Vektor verwendet FairPlay Streaming. Auf Apple TV laufen beide in `AVPlayerViewController`.
 
-## Prime Video · Projektstand am 2. Dezember 2026
+## Prime Video auf dem Apple TV am 3. Dezember 2026
+
+Der physische **FairPlay POC Build 4** stellte die bestehende Keychain-Sitzung ohne erneute Anmeldung wieder her. Für *From Dusk Till Dawn [dt./OV]* ordnete er den kurzen Navigationsschlüssel und die vollständige GTI derselben Auswahl zu. Detailaktion und Feature-Rendition meldeten jeweils PURCHASE. Die Ressourcenprüfung fand HLS, Schlüsselkennungen und ein lesbares FairPlay-Zertifikat. Dieser Lauf prüfte Metadaten. Die native SPC-Erzeugung ist separat für einen früheren Lauf belegt. Ein autorisierter Amazon-Lizenztransport, eine auf diesem Weg akzeptierte Amazon-CKC und die vollständig native Wiedergabe des Kauffilms bleiben offen. [Build-4-Gerätebeleg](docs/evidence/2026-12-03-amazon-device-playback-context.md)
+
+Der Gerätebuild verwendete den einmaligen Xcode-Override `CURRENT_PROJECT_VERSION=4`. Der Projektstandard bleibt Build 1. Der gesicherte signierte Build 1 ist anhand von Xcode-Lauf und Reflog der Revision `5a76fb5002d75d329ad689aafca5de44568f10fb` zugeordnet. Sein eingebettetes Profil läuft am **4. Dezember 2026 um 20:02:20 MEZ** ab. Die Rücksicherung enthält die signierte App, Prüfsummen und den zugeordneten Quellstand.
+
+Die separate Axinom-Testapp spielte zwei geschützte Titel nacheinander auf dem physischen Apple TV ab. Schlüsselannahme, darstellbare Frames, Zeitfortschritt und Fokusrückkehr sind automatisiert belegt. Die persönliche Bild- und Tonabnahme beider Titel steht aus. Der historische Amazon-Filmerfolg nutzte Safari für den Sitzungskontext. [Axinom-Integration](docs/evidence/2026-12-03-integrated-library-playback.md) · [Korrekturen und Übergabe an Phase IV](docs/evidence/2026-12-03-phase-iv-handover.md)
+
+## Historischer Projektstand am 2. Dezember 2026
 
 Der Branch `feature/native-device-library` integriert den Geräte-Anmeldeweg, die Sitzungserneuerung und die paginierte Amazon.de-Kaufbibliothek direkt in die tvOS-App; die vollständige Sitzung wird im Schlüsselbund gespeichert. **Native Registrierung und Anzeige der echten Bibliothek sind am Apple TV bestätigt:** Der Nutzerlauf lieferte 23 Bibliotheksantworten mit HTTP 200, und der Nutzer sah die Cover. Eine genaue native Titelzahl wurde nicht erfasst. Die 444 verschiedenen Titel auf 23 Seiten stammen aus dem getrennten Python-Referenzlauf. [Nachweis des nativen Gerätelaufs](docs/evidence/2026-12-01-native-device-library-live.md)
 

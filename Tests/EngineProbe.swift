@@ -11,7 +11,7 @@ struct EngineProbe {
             do {
                 try checkUnits()
                 try await checkStartupFailureAndRetry()
-                print("PASS 7 lokale Swift-Prüfungen")
+                print("PASS 8 lokale Swift-Prüfungen")
                 let amazonCount = try await AmazonContextChecks.run()
                 print("PASS \(amazonCount) Amazon-Adapterprüfungen mit isolierten Testdaten")
                 try await TitlePlaybackSessionChecks.run()
@@ -24,13 +24,17 @@ struct EngineProbe {
             guard let provider = AxinomTestContext(rawValue: mode), await probe(provider) else { exit(1) }
         case "fps-switch":
             guard await probeTitleSwitch() else { exit(1) }
+        case "library-fps":
+            guard await probeLibraryPlayback() else { exit(1) }
         default:
-            print("Aufruf: engine-probe unit|clear|fps|fps-switch")
+            print("Aufruf: engine-probe unit|clear|fps|fps-switch|library-fps")
             exit(2)
         }
     }
 
     private static func checkUnits() throws {
+        guard !AxinomLibraryFixture.isEnabled else { throw CheckFailure(code: 8) }
+
         let skd = try FairPlayKeyHandler.keyURI(from: "skd://asset-id:vector")
         let identifier = try AxinomTestContext.identifier(skd)
         let invalidSKD = try? FairPlayKeyHandler.keyURI(from: "https://example.invalid/asset")
@@ -138,6 +142,35 @@ struct EngineProbe {
         let resumed = await waitForProgress(engine, after: lastID, seconds: 15)
         print("macOS pause=\(pauseHeld) seek=\(seekWorked) resume=\(resumed)")
         return pauseHeld && seekWorked && resumed && (provider != .fairPlay || keyAccepted)
+    }
+
+    @MainActor
+    private static func probeLibraryPlayback() async -> Bool {
+        let library = AxinomLibraryFixture(repository: LocalLibraryRepository(fileURL:
+            URL(fileURLWithPath: "App/Library/Resources/DemoLibrary.json")))
+        guard let catalog = try? await library.load() else { return false }
+        let engine = NativeVideoPlayer()
+        engine.player.isMuted = true
+        let layer = AVPlayerLayer(player: engine.player)
+        defer { layer.player = nil; engine.stop() }
+        let sessions = AxinomLibraryFixture.playbackSession()
+        for id in [AxinomLibraryFixture.protectedTitle, AxinomLibraryFixture.secondTitle] {
+            guard let selection = catalog.playbackSelection(for: id) else { return false }
+            let provider = sessions.select(selection)
+            engine.start(using: provider)
+            let progressed = await waitForProgress(engine, after: 0, seconds: 45)
+            let displayable = layer.isReadyForDisplay
+            if displayable, let item = engine.player.currentItem { engine.frameBecameDisplayable(for: item) }
+            engine.stop()
+            provider.close()
+            let events = engine.diagnostics.snapshot
+            for event in events { print(event.line) }
+            let accepted = events.contains { $0.event == .contentKeyAccepted }
+            print("library_title=\(id.rawValue) ckc_accepted=\(accepted) layer_ready=\(displayable) progressing=\(progressed)")
+            guard progressed, displayable, accepted,
+                  engine.player.currentItem == nil, events.last?.event == .playbackStopped else { return false }
+        }
+        return true
     }
 
     @MainActor

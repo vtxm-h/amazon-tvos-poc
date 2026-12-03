@@ -17,12 +17,14 @@ enum PrimeDeviceClientChecks {
         try await startupFailurePreservesRegistration()
         try await cancellingCallerEndsOTPWait()
         try await detailsReuseRegisteredSessionAndCache()
+        try await refreshedCatalogKeepsOffersWithTheirGTI(overlapping: false)
+        try await refreshedCatalogKeepsOffersWithTheirGTI(overlapping: true)
         try await detailsAfterLogoutCannotReturnAccountData()
         try await playbackProbeUsesSessionAndRenewsRejectedBearer()
         try await playbackProbeAfterLogoutCannotReturnResources()
         try await trailerContextUsesSessionAndRejectsLateResult()
         try await spcDiagnosticCannotReturnAfterLogout()
-        print("PASS 13 native Prime-Sitzungsprüfungen mit isolierten Antworten")
+        print("PASS 15 native Prime-Sitzungsprüfungen mit isolierten Antworten")
     }
 
     private static func session(expired: Bool = false) -> PrimeDeviceSession {
@@ -170,6 +172,52 @@ enum PrimeDeviceClientChecks {
                     "detail request preserves the selected Amazon title ID")
         try require(request.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-access",
                     "detail request uses the existing registered session")
+    }
+
+    private static func refreshedCatalogKeepsOffersWithTheirGTI(overlapping: Bool) async throws {
+        let link = "B000000001"
+        let first = "amzn1.dv.gti.00000000-0000-0000-0000-000000000001"
+        let second = "amzn1.dv.gti.00000000-0000-0000-0000-000000000002"
+        func catalog(_ gti: String) -> String {
+            #"{"resource":{"collectionItemList":[{"title":"Fixture","contentType":"MOVIE","id":"\#(gti)","linkAction":{"titleId":"\#(link)"}}],"paginationModel":null}}"#
+        }
+        func offer(_ gti: String, _ type: String) -> String {
+            #"{"resource":{"title":"Fixture","titleId":"\#(gti)","playbackActions":[{"videoMaterialType":"Feature","userEntitlementMetadata":{"entitlementType":"\#(type)"}}]}}"#
+        }
+        let pause = Pause()
+        let wire = Wire([Reply(200, startup), Reply(200, catalog(first)),
+                         Reply(200, offer(first, "PURCHASE"), pause: overlapping ? pause : nil),
+                         Reply(200, catalog(second)), Reply(200, offer(second, "RENTAL"))])
+        let client = makeClient(Memory(session()), wire)
+        await client.restore()
+        let a = try await client.load().titles[0]
+        let old = Task { try await client.details(for: a) }
+        if overlapping { await pause.waitUntilEntered() } else { _ = try await old.value }
+        let duplicate = Task { try await client.details(for: a) }
+        let b = try await client.load().titles[0]
+        let current = Task { try await client.details(for: b) }
+        if overlapping {
+            // Release A even if a regression makes B wait on A's task.
+            for _ in 0..<200 {
+                if await wire.requests.count >= 5 { break }
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            let independentRequest = await wire.requests.count == 5
+            if independentRequest { _ = try await current.value }
+            await pause.release()
+            try require(independentRequest, "a different GTI must start its own request while A is pending")
+        }
+        let purchase = try await old.value
+        let alsoPurchase = try await duplicate.value
+        let rental = try await current.value
+        let cachedRental = try await client.details(for: b)
+        let calls = await wire.requests.count
+        try require(a.id == b.id && a.amazonCatalogID == b.amazonCatalogID && a.detailIdentity != b.detailIdentity,
+                    "same navigation ID, two concrete title identities")
+        try require(purchase.playbackOffers?.actions.first?.entitlementType == "PURCHASE" && purchase == alsoPurchase,
+                    "repeated original selection retains its own offer")
+        try require(rental.playbackOffers?.actions.first?.entitlementType == "RENTAL" && rental == cachedRental && calls == 5,
+                    "late purchase does not overwrite rental; identical selections reuse the result")
     }
 
     private static func detailsAfterLogoutCannotReturnAccountData() async throws {

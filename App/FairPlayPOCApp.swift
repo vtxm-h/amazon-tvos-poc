@@ -8,8 +8,21 @@ struct FairPlayPOCApp: App {
     @State private var client: PrimeDeviceClient
     @State private var accountStatus = PrimeDeviceAccountStatus.signedOut
     @State private var showsAccount = false
+    #if DEBUG
+    @State private var axinomLibrarySession = AxinomLibraryFixture.playbackSession()
+    #endif
 
     init() {
+        #if DEBUG
+        if Self.metadataASIN != nil {
+            // Use this installation's normal rotation path; a diagnostic failure must
+            // never delete its stored registration. This run has no SPC callback.
+            let store = PrimeDeviceCredentialStore.keychain()
+            _client = State(initialValue: PrimeDeviceClient(transport: .live(),
+                credentials: PrimeDeviceCredentialStore(read: store.read, save: store.save, remove: {})))
+            return
+        }
+        #endif
         _client = State(initialValue: PrimeDeviceClient.live())
     }
 
@@ -17,7 +30,19 @@ struct FairPlayPOCApp: App {
         WindowGroup {
             ZStack {
                 #if DEBUG
-                if usesLibraryDetailFixture {
+                if let asin = Self.metadataASIN {
+                    DeviceMetadataCheck(client: client, asin: asin, catalogGTI: Self.metadataGTI)
+                } else if usesAxinomLibrary {
+                    LibraryView(
+                        repository: AxinomLibraryFixture(repository: LocalLibraryRepository(fileURL:
+                            Bundle.main.url(forResource: "DemoLibrary", withExtension: "json"))),
+                        primeSource: UnavailablePrimeDeviceCatalog(),
+                        provider: DemoPrimeCatalogSource.provider, marketplace: DemoPrimeCatalogSource.marketplace,
+                        playbackSessions: axinomLibrarySession,
+                        repositoryLabel: "Axinom · FairPlay und HLS-Testmaterial",
+                        primeUnavailableMessage: "Diese Testbibliothek enthält zwei lokale Filmauswahlen."
+                    )
+                } else if usesLibraryDetailFixture {
                     libraryDetailFixture
                 } else {
                     library
@@ -30,16 +55,45 @@ struct FairPlayPOCApp: App {
                     AmazonAccountView(client: client, status: accountStatus)
                 }
                 .task {
-                    guard !usesLibraryDetailFixture else { return }
+                    guard !usesLibraryDetailFixture, !usesAxinomLibrary, Self.metadataASIN == nil else { return }
                     for await status in await client.observations() {
                         accountStatus = status
                     }
                 }
                 .task {
-                    guard !usesLibraryDetailFixture else { return }
+                    guard !usesLibraryDetailFixture, !usesAxinomLibrary, Self.metadataASIN == nil else { return }
                     await client.restore()
                 }
         }
+    }
+
+    private static var metadataASIN: String? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if Bundle.main.bundleIdentifier == "org.playbacklab.FairPlayPOC",
+           let index = args.firstIndex(of: "--inspect-rendition"), index + 1 < args.count {
+            let value = args[index + 1]
+            if value.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil { return value }
+        }
+        #endif
+        return nil
+    }
+
+    #if DEBUG
+    private static var metadataGTI: String? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "--inspect-rendition"), index + 2 < args.count else { return nil }
+        let value = args[index + 2]
+        return value.range(of: #"^amzn1[.]dv[.]gti[.][0-9A-Fa-f-]{36}$"#, options: .regularExpression) == nil ? nil : value
+    }
+    #endif
+
+    private var usesAxinomLibrary: Bool {
+        #if DEBUG
+        AxinomLibraryFixture.isEnabled
+        #else
+        false
+        #endif
     }
 
     private var usesLibraryDetailFixture: Bool {
@@ -101,6 +155,69 @@ struct FairPlayPOCApp: App {
         }
     }
 }
+
+#if DEBUG
+/// One selection in the installed app, using only the ordinary details and Feature metadata operations.
+private struct DeviceMetadataCheck: View {
+    let client: PrimeDeviceClient
+    let asin: String
+    let catalogGTI: String?
+    @State private var started = false
+    @State private var result = "Titelmetadaten werden geprüft …"
+
+    var body: some View {
+        Text(result).task {
+            guard !started else { return }
+            started = true
+            await client.restore()
+            guard await client.status == .signedIn else { finish("session_unavailable"); return }
+            var identifiers = ["linkAction.titleId": asin]
+            identifiers["id"] = catalogGTI
+            let title = LibraryTitle(id: LibraryID(asin), kind: .movie, title: "", originalTitle: nil,
+                releaseYear: nil, edition: nil, synopsis: nil, durationMinutes: nil, poster: nil,
+                providerIDs: nil, parentID: nil, number: nil, entitlement: .unknown, playbackAvailability: .unknown,
+                amazonCatalogID: asin, amazonIdentifiers: identifiers)
+            do {
+                let detail = try await client.details(for: title)
+                let offers = detail.playbackOffers
+                let features = offers?.actions.filter { $0.material == "Feature" } ?? []
+                let purchase = features.count == 1 && features.first?.entitlementType == "PURCHASE"
+                let consumable = features.count == 1 ? features[0].consumable : nil
+                let consumption = consumable.map { $0 ? "true" : "false" } ?? "unknown"
+                print("device_context detail_bound=\(offers?.catalogItemID == asin) features=\(features.count) single_purchase=\(purchase) consumable=\(consumption)")
+            } catch {
+                print("device_context detail_error=\(Self.failure(error))")
+            }
+            guard !Task.isCancelled, await client.status == .signedIn else { finish("session_unavailable"); return }
+            do {
+                let report = try await client.probePlayback(for: title, material: .feature)
+                finish(report.diagnostic)
+            } catch {
+                finish("resource_error=\(Self.failure(error))")
+            }
+        }
+    }
+
+    private static func failure(_ error: Error) -> String {
+        if let status = error as? PrimeDeviceError { return status.rawValue }
+        if let failure = error as? PrimeDeviceDetails.Failure {
+            switch failure {
+            case .invalidSelection: return "invalid_selection"
+            case .invalidResponse: return "invalid_response"
+            case .mismatchedTitle: return "title_mismatch"
+            case .serviceError: return "service_error"
+            case .httpStatus(let code): return "http_\(code)"
+            }
+        }
+        return error is CancellationError ? "cancelled" : "unclassified"
+    }
+
+    private func finish(_ summary: String) {
+        result = summary
+        print("device_context final=\(summary)")
+    }
+}
+#endif
 
 private struct UnavailablePrimeDeviceCatalog: PrimeCatalogSource {
     func page(for query: PrimeCatalogQuery, after cursor: PrimeCursor?, refreshing: Bool) async throws -> PrimeCatalogPage {
@@ -243,6 +360,7 @@ struct NativePlaybackPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .overlay(alignment: .bottomTrailing) { testMilestones("library-detail-milestones") }
             .onReceive(engine.$issue) { issue in
                 if issue != nil { onClose() }
             }
@@ -252,6 +370,7 @@ struct NativePlaybackPresentation: ViewModifier {
             .fullScreenCover(item: $presentedPlayback) { presentation in
                 NativePlayerView(engine: engine, presentation: presentation)
                     .ignoresSafeArea()
+                    .overlay(alignment: .bottomTrailing) { testMilestones("library-player-milestones") }
                     .onDisappear {
                         guard engine.presentation?.id == presentation.id else { return }
                         engine.presentationDidDisappear(id: presentation.id)
@@ -263,6 +382,23 @@ struct NativePlaybackPresentation: ViewModifier {
                 engine.stop()
                 onClose()
             }
+    }
+
+    // The test reads the same per-run events on the detail page and the native player.
+    @ViewBuilder private func testMilestones(_ identifier: String) -> some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--ui-test-playback-milestones") {
+            TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                let events = engine.diagnostics.snapshot.map(\.event)
+                let milestones: [PlaybackEvent] = [.playbackContextAvailable, .manifestLoaded, .fairPlayUnavailable,
+                    .contentKeyAccepted, .playerPresented, .firstFrameDisplayable, .playbackProgressing,
+                    .cleanupCompleted, .playbackStopped, .playbackFailed]
+                Text(milestones.filter(events.contains).map(\.rawValue).joined(separator: " "))
+                    .font(.caption2)
+                    .accessibilityIdentifier(identifier)
+            }
+        }
+        #endif
     }
 }
 

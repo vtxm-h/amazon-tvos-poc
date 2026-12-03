@@ -4,6 +4,11 @@ xcuserdata/
 *.xcuserstate
 .DS_Store
 
+# Generated Python and Xcode files
+__pycache__/
+*.py[cod]
+FairPlayPOC.xcodeproj/project.xcworkspace/contents.xcworkspacedata
+
 # Local Xcode, Swift and build outputs
 .swiftpm/
 *.xcuserdatad/

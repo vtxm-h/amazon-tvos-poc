@@ -15,11 +15,12 @@ enum PrimeDevicePlaybackChecks {
         try await legacyManifestKeysUseSelectedURLSetOnly()
         try await directCertificateResourceIsRecognizedAndDecoded()
         try await spcDiagnosticAcceptsOnlyTheBoundFeatureContext()
+        try await renditionObservations()
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
         try await trailerContextRequiresBoundPreview()
-        print("PASS 11 native Prime playback-resource checks with synthetic responses")
+        print("PASS 12 native Prime playback-resource checks with synthetic responses")
     }
 
     private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
@@ -286,6 +287,30 @@ enum PrimeDevicePlaybackChecks {
                     && result.diagnostic.contains("spc=generated") && !result.diagnostic.contains(key)
                     && !result.details.contains(certificate) && result.summary.contains("Kein Lizenzabruf."),
                     "only fixed diagnostic status reaches the report")
+        let certificates: [([String: Any], Bool)] = [
+            (["encodedApplicationCertificate": certificate, "result": ["unrelated": 1]], true),
+            (["encodedApplicationCertificate": certificate, "result": NSNull()], true),
+            (["result": ["encodedApplicationCertificate": certificate]], false),
+            (["encodedApplicationCertificate": certificate, "result": ["encodedApplicationCertificate": certificate]], false),
+            (["encodedApplicationCertificate": certificate, "result": "malformed"], false),
+            (["encodedApplicationCertificate": certificate, "error": ["errorCode": "fixture"]], false)
+        ]
+        for (fields, eligible) in certificates {
+            var body = payload()
+            body["fairPlayApplicationCertificate"] = fields
+            let wire = try Wire(body)
+            let control = SPCSpy()
+            let report = try await PrimeDevicePlayback().probe(for: selected, material: .feature, deviceID: deviceID,
+                profile: .appleHLSCertificateExperiment, checkSPC: { input in await control.check(input) }) { try await wire.send($0) }
+            let inputs = await control.inputs
+            try require(inputs == (eligible ? [expected] : []) &&
+                        report.spcStatus == (eligible ? .generated : .resourcesNotConfirmed),
+                        "only the single valid direct certificate reaches the SPC check with its selected key")
+        }
+        var conflictingAliases = selected
+        conflictingAliases.amazonIdentifiers?["asin"] = "expected-ASIN"
+        var contradictory = payload()
+        contradictory["returnedTitleRendition"] = ["videoMaterialType": "Feature", "titleId": requestedID, "asin": "other-ASIN"]
         var notInLibrary = selected
         notInLibrary.inCustomerLibrary = false
         let invalid: [([String: Any], LibraryTitle)] = [
@@ -295,7 +320,7 @@ enum PrimeDevicePlaybackChecks {
             (payload(keys: ["skd://" + String(repeating: "a", count: 201)]), selected),
             (payload(cert: "not-a-certificate"), selected),
             (payload(mediaURL: "https://unrelated.example.invalid/feature.m3u8"), selected),
-            (payload(), notInLibrary)
+            (payload(), notInLibrary), (contradictory, conflictingAliases)
         ]
         for (body, selection) in invalid {
             let wire = try Wire(body)
@@ -321,6 +346,35 @@ enum PrimeDevicePlaybackChecks {
         func check(_ input: PrimeDevicePlayback.SPCInput) -> PrimeDevicePlayback.SPCStatus {
             inputs.append(input)
             return .generated
+        }
+    }
+
+    private static func renditionObservations() async throws {
+        var selected = title()
+        let id = selected.amazonCatalogID!
+        selected.amazonIdentifiers?["asin"] = "catalog-ASIN"
+        let base: [String: Any] = ["titleId": id, "asin": "catalog-ASIN", "videoMaterialType": "Feature",
+                                   "selectedEntitlement": ["entitlementType": "PURCHASE"]]
+        let media: [String: Any] = ["defaultUrlSetId": "one", "urlSets": [
+            "one": ["urls": ["manifest": ["url": "https://fixture.pv-cdn.net/feature.m3u8"]]]]]
+        let variants: [([String: Any], Bool, String)] = [
+            ([:], true, "PURCHASE"),
+            (["asin": "other-ASIN"], false, "unconfirmed"),
+            (["videoMaterialType": "Trailer"], false, "unconfirmed"),
+            (["selectedEntitlement": NSNull()], true, "absent"),
+            (["selectedEntitlement": ["result": ["entitlementType": "PURCHASE"]]], true, "absent"),
+            (["selectedEntitlement": ["entitlementType": "private-new-label"]], true, "unclassified")
+        ]
+        for (changes, matches, label) in variants {
+            let rendition = base.merging(changes) { _, value in value }
+            let wire = try Wire(["playbackUrls": media, "returnedTitleRendition": rendition,
+                                 "unknownExtension": ["sessionHandoffToken": "private-marker"]])
+            let report = try await PrimeDevicePlayback().probe(for: selected, material: .feature, deviceID: deviceID) {
+                try await wire.send($0)
+            }
+            try require(report.responseShape == .legacy && report.renditionMatches == matches
+                        && report.renditionEntitlement == label && !report.hasSessionHandoff
+                        && !report.diagnostic.contains("private"), "rendition binding, unknown fields and privacy")
         }
     }
 
@@ -411,6 +465,32 @@ enum PrimeDevicePlaybackChecks {
         let query = URLComponents(url: requests[0].url!, resolvingAgainstBaseURL: false)?.queryItems
         try require(requests.count == 1 && query?.first(where: { $0.name == "videoMaterialType" })?.value == "Trailer",
                     "preview acquisition sends exactly one Trailer resource request")
+        let link = "B000000001"
+        let gti = "amzn1.dv.gti.00000000-0000-0000-0000-000000000001"
+        var navigationTitle = selected
+        navigationTitle.amazonCatalogID = link
+        navigationTitle.amazonIdentifiers = ["linkAction.titleId": link, "id": gti, "asin": link]
+        for (asin, returned, libraryGTI, hasLink, accepted) in [
+            (link, link, gti as String?, true, true), (link, gti, gti, true, true),
+            (link, gti + "2", gti, true, false), ("B000000002", gti, gti, true, false),
+            (link, gti, nil, true, false), ("B000000002", link, gti, true, false),
+            (link, gti, gti, false, true), (link, gti + "2", gti, false, false), (link, gti, nil, false, false),
+            (link, "B000000002", nil, false, false)
+        ] {
+            navigationTitle.amazonIdentifiers?["id"] = libraryGTI
+            navigationTitle.amazonIdentifiers?["linkAction.titleId"] = hasLink ? link : nil
+            var raw = body()
+            raw["returnedTitleRendition"] = ["videoMaterialType": "Trailer", "asin": asin, "titleId": returned]
+            let input = try Wire(raw)
+            do {
+                let preview = try await PrimeDevicePlayback().trailerURL(for: navigationTitle, deviceID: deviceID) {
+                    try await input.send($0)
+                }
+                try require(accepted && preview.absoluteString == url, "ambiguous or contradictory trailer accepted")
+            } catch PrimeDevicePlayback.Failure.invalidTrailer {
+                try require(!accepted, "known navigation and GTI pairing rejected")
+            }
+        }
         let cases: [([String: Any], PrimeDevicePlayback.Failure)] = [
             (body(material: "Feature"), .invalidTrailer),
             (body(returnedID: "different-title"), .invalidTrailer),

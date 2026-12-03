@@ -170,6 +170,8 @@ struct LibraryTitleView: View {
             }
         }
         .onChange(of: title.id) {
+            activePlayback?.close()
+            activePlayback = nil
             activeTrailer?.close()
             activeTrailer = nil
             trailerAttempted = false

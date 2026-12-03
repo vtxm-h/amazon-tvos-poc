@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 enum AmazonTitleIdentifier: Equatable, Sendable {
     case gti(String)
@@ -88,14 +87,14 @@ struct AmazonPlaybackContextProvider: PlaybackContextProvider {
             guard issued.entitlement == .purchased || eligibleOffer else { throw AmazonContextError.purchaseNotConfirmed }
             guard issued.isFeature else { throw AmazonContextError.featureNotConfirmed }
             if let expiry = issued.expiresAt, expiry <= Date.now { throw AmazonContextError.expired }
-            let media = try AmazonVODResources.parse(issued.resources)
+            let media = try AmazonVODResources.parse(issued.resources, for: selection.title)
             let fairPlay = FairPlayConfiguration(
                 certificate: media.certificate,
                 contentIdentifier: { [keys = media.keyIdentifiers, map = issued.contentIdentifier] uri in
                     guard keys.contains(uri) else { throw PlaybackInputError.invalidKeyIdentifier }
                     return try map(uri)
                 },
-                licenseTransport: issued.licenseTransport
+                licenseTransport: CheckedLicenseTransport(underlying: issued.licenseTransport)
             )
             // Let AVFoundation make the first request for a potentially single-use URL.
             return PlaybackContext(manifestURL: media.url, fairPlay: fairPlay)
@@ -106,6 +105,19 @@ struct AmazonPlaybackContextProvider: PlaybackContextProvider {
             throw PlaybackPreparationError(stage: failure.stage, cause: failure)
         }
     }
+
+    private struct CheckedLicenseTransport: LicenseTransport {
+        let underlying: any LicenseTransport
+
+        func license(for spc: Data, contentIdentifier: Data) async throws -> LicenseResponse {
+            let response = try await underlying.license(for: spc, contentIdentifier: contentIdentifier)
+            if let status = response.httpStatus, !(200..<300).contains(status) {
+                throw PlaybackInputError.httpStatus(status)
+            }
+            guard !response.ckc.isEmpty else { throw PlaybackInputError.emptyLicense }
+            return response
+        }
+    }
 }
 
 private struct AmazonVODResources: Sendable {
@@ -113,131 +125,36 @@ private struct AmazonVODResources: Sendable {
     let certificate: Data
     let keyIdentifiers: Set<String>
 
-    // Decode the media subset of either the nested VOD reference or the
-    // observed legacy device-resource response. The caller must still supply
-    // a matching authorized license transport.
-    private struct Response: Decodable {
-        let error: RejectedResource?
-        let vodPlaybackUrls: ResultField<VOD>?
-        let playbackUrls: LegacyURLs?
-        let fairPlayApplicationCertificate: CertificateResource?
-    }
-
-    private struct ResultField<Value: Decodable>: Decodable {
-        let result: Value?
-        let error: RejectedResource?
-    }
-
-    private struct RejectedResource: Decodable {
-        init(from decoder: Decoder) throws {
-            throw AmazonContextError.resourceRejected
-        }
-    }
-
-    private struct VOD: Decodable {
-        let playbackUrls: URLs
-    }
-
-    private struct Certificate: Decodable {
-        let encodedApplicationCertificate: String?
-    }
-
-    private struct CertificateResource: Decodable {
-        let encodedApplicationCertificate: String?
-        let result: Certificate?
-        let error: RejectedResource?
-
-        func encoded() throws -> String? {
-            // Do not choose an arbitrary certificate if both schemas appear.
-            if encodedApplicationCertificate != nil && result != nil {
-                throw AmazonContextError.invalidCertificate
-            }
-            return encodedApplicationCertificate ?? result?.encodedApplicationCertificate
-        }
-    }
-
-    private struct URLs: Decodable {
-        let defaultUrlSetId: String?
-        let urlSets: [URLSet]
-    }
-
-    private struct URLSet: Decodable {
-        let urlSetId: String?
-        let url: String?
-        let fairplayKeyIds: [String]?
-    }
-
-    // Measured DE GetPlaybackResources response. The default set is selected
-    // by its dictionary key, and the FairPlay IDs live on its manifest object.
-    private struct LegacyURLs: Decodable {
-        let defaultUrlSetId: String?
-        let urlSets: [String: LegacyURLSet]
-    }
-
-    private struct LegacyURLSet: Decodable {
-        let urls: LegacyURLCollection?
-    }
-
-    private struct LegacyURLCollection: Decodable {
-        let manifest: LegacyManifest?
-    }
-
-    private struct LegacyManifest: Decodable {
-        let url: String?
-        let fairplayKeyIds: [String]?
-    }
-
-    private struct MediaSelection {
-        let url: String?
-        let keyIDs: [String]?
-    }
-
-    private static func selectMedia(_ response: Response) throws -> MediaSelection {
-        // Never combine a media URL with keys from a different response form.
-        if response.vodPlaybackUrls != nil && response.playbackUrls != nil {
-            throw AmazonContextError.invalidResponse
-        }
-        if let urls = response.vodPlaybackUrls?.result?.playbackUrls {
-            guard !urls.urlSets.isEmpty else { throw AmazonContextError.missingFairPlayVOD }
-            let candidates = urls.defaultUrlSetId.map { id in urls.urlSets.filter { $0.urlSetId == id } } ?? urls.urlSets
-            guard candidates.count == 1, let selected = candidates.first else { throw AmazonContextError.ambiguousURLSet }
-            return MediaSelection(url: selected.url, keyIDs: selected.fairplayKeyIds)
-        }
-        if let legacy = response.playbackUrls {
-            guard !legacy.urlSets.isEmpty else { throw AmazonContextError.missingFairPlayVOD }
-            let selected: LegacyURLSet?
-            if let defaultID = legacy.defaultUrlSetId {
-                selected = legacy.urlSets[defaultID]
-            } else {
-                selected = legacy.urlSets.count == 1 ? legacy.urlSets.values.first : nil
-            }
-            guard let selected else { throw AmazonContextError.ambiguousURLSet }
-            return MediaSelection(url: selected.urls?.manifest?.url,
-                                  keyIDs: selected.urls?.manifest?.fairplayKeyIds)
-        }
-        throw AmazonContextError.missingFairPlayVOD
-    }
-
-    static func parse(_ data: Data) throws -> Self {
-        let response: Response
+    static func parse(_ data: Data, for title: AmazonTitleIdentifier) throws -> Self {
+        let response: AmazonResourceResponse
         do {
-            response = try JSONDecoder().decode(Response.self, from: data)
-        } catch let error as AmazonContextError {
-            throw error
+            response = try AmazonResourceResponse(data)
+            if let failure = response.failure { throw failure }
+        } catch AmazonResourceResponse.Failure.noRights, AmazonResourceResponse.Failure.rejected {
+            throw AmazonContextError.resourceRejected
+        } catch AmazonResourceResponse.Failure.ambiguousSet {
+            throw AmazonContextError.ambiguousURLSet
+        } catch AmazonResourceResponse.Failure.missingMedia {
+            throw AmazonContextError.missingFairPlayVOD
         } catch {
             throw AmazonContextError.invalidResponse
         }
-        let media = try selectMedia(response)
-        guard let rawURL = media.url, let url = URL(string: rawURL, encodingInvalidCharacters: false),
-              PlaybackHTTP.isHTTPS(url), url.fragment == nil, url.pathExtension.lowercased() == "m3u8"
-        else { throw AmazonContextError.invalidHLSURL }
-        guard let encoded = try response.fairPlayApplicationCertificate?.encoded(),
-              encoded.utf8.count <= 90_000, let der = Data(base64Encoded: encoded),
-              SecCertificateCreateWithData(nil, der as CFData) != nil
-        else { throw AmazonContextError.invalidCertificate }
-        guard let keys = media.keyIDs, !keys.isEmpty,
-              keys.allSatisfy({ (try? FairPlayKeyHandler.keyURI(from: $0)) != nil })
-        else { throw AmazonContextError.missingKeyIdentifiers }
-        return Self(url: url, certificate: der, keyIdentifiers: Set(keys))
+        guard response.shape != .avList else { throw AmazonContextError.missingFairPlayVOD }
+        if let rendition = response.rendition {
+            if let material = rendition.material, material != "Feature" { throw AmazonContextError.featureNotConfirmed }
+            switch title {
+            case .asin(let value) where rendition.conflicts(knownASIN: value, knownTitleID: nil):
+                throw AmazonContextError.selectionMismatch
+            case .gti(let value) where rendition.titleID?.hasPrefix("amzn1.dv.gti.") == true && rendition.titleID != value:
+                throw AmazonContextError.selectionMismatch
+            default: break
+            }
+        }
+        guard let url = response.url, url.pathExtension.lowercased() == "m3u8" else {
+            throw AmazonContextError.invalidHLSURL
+        }
+        guard let certificate = response.certificate else { throw AmazonContextError.invalidCertificate }
+        guard !response.keys.isEmpty else { throw AmazonContextError.missingKeyIdentifiers }
+        return Self(url: url, certificate: certificate, keyIdentifiers: Set(response.keys))
     }
 }

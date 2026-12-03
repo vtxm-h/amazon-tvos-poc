@@ -9,7 +9,8 @@ enum TitlePlaybackSessionChecks {
         try await lateLicenseIsDiscarded()
         try await mismatchedResponseIsRejected()
         try await eachSelectionIsSingleUse()
-        print("PASS 4 Prüfungen für titelgebundene Wiedergabesitzungen")
+        try await repeatedTitleDuringAcquisition()
+        print("PASS 5 Prüfungen für titelgebundene Wiedergabesitzungen")
     }
 
     private static func lateContextIsDiscarded() async throws {
@@ -82,6 +83,33 @@ enum TitlePlaybackSessionChecks {
         let retry = session.select("a")
         try await expectCancellation({ try await old.playbackContext() }, code: 31)
         _ = try await retry.playbackContext()
+    }
+
+    private static func repeatedTitleDuringAcquisition() async throws {
+        let gate = Gate()
+        let session = Session { request in
+            await gate.pause()
+            return .init(request: request, context: context(for: request.title, transport: TestLicense(gate: nil)))
+        }
+        let first = session.select("a")
+        let pending = Task { try await first.playbackContext() }
+        await gate.waitUntilPaused()
+        do {
+            _ = try await first.playbackContext()
+            throw Failure(code: 32)
+        } catch let error as PlaybackInputError where error.errorCode == PlaybackInputError.contextAlreadyRequested.errorCode {}
+
+        let skipped = session.select("b")
+        let newest = session.select("a")
+        let context = try await newest.playbackContext()
+        guard let transport = context.fairPlay?.licenseTransport else { throw Failure(code: 33) }
+        first.close()
+        await gate.resume()
+        try await expectCancellation({ try await pending.value }, code: 34)
+        try await expectCancellation({ try await skipped.playbackContext() }, code: 35)
+        _ = try await getLicense(transport)
+        newest.close()
+        try await expectCancellation({ try await getLicense(transport) }, code: 36)
     }
 
     private nonisolated static func context(for title: String, transport: TestLicense? = nil) -> PlaybackContext {

@@ -26,8 +26,8 @@ actor PrimeDeviceClient: LibraryRepository {
     private var operation = UUID()
     private var authenticationTask: Task<PrimeDeviceSession, Error>?
     private var refreshTask: (id: UUID, operation: UUID, work: Task<PrimeDeviceSession, Error>)?
-    private var detailCache: [LibraryID: (value: LibraryTitleDetails, savedAt: Date)] = [:]
-    private var detailTasks: [LibraryID: (id: UUID, work: Task<LibraryTitleDetails, Error>)] = [:]
+    private var detailCache: [LibraryTitle.DetailIdentity: (value: LibraryTitleDetails, savedAt: Date)] = [:]
+    private var detailTasks: [LibraryTitle.DetailIdentity: (id: UUID, work: Task<LibraryTitleDetails, Error>)] = [:]
     private var otp: (operation: UUID, continuation: CheckedContinuation<String, Error>)?
     private var observers: [UUID: AsyncStream<PrimeDeviceAccountStatus>.Continuation] = [:]
     private(set) var status = PrimeDeviceAccountStatus.signedOut
@@ -253,12 +253,13 @@ actor PrimeDeviceClient: LibraryRepository {
         try check(id)
         guard status == .signedIn, let session,
               session.marketplace == PrimeDeviceProfile.marketplaceDE else { throw PrimeDeviceError.sessionExpired }
-        if let cached = detailCache[title.id], Date().timeIntervalSince(cached.savedAt) < 15 * 60 {
+        let selection = title.detailIdentity
+        if let cached = detailCache[selection], Date().timeIntervalSince(cached.savedAt) < 15 * 60 {
             print("prime_library operation=detail_cache source=memory")
             return cached.value
         }
         let pending: (id: UUID, work: Task<LibraryTitleDetails, Error>)
-        if let existing = detailTasks[title.id] {
+        if let existing = detailTasks[selection] {
             pending = existing
         } else {
             let deviceID = session.deviceID
@@ -268,27 +269,27 @@ actor PrimeDeviceClient: LibraryRepository {
                     guard let self else { throw CancellationError() }
                     return try await self.authorizedGET(request, deviceID: deviceID, operation: id)
                 }
-                try await self.acceptDetails(result, operation: id)
+                try await self.acceptDetails(result, for: selection, operation: id)
                 return result
             })
-            detailTasks[title.id] = pending
+            detailTasks[selection] = pending
         }
         do {
             let result = try await pending.work.value
-            if detailTasks[title.id]?.id == pending.id { detailTasks[title.id] = nil }
+            if detailTasks[selection]?.id == pending.id { detailTasks[selection] = nil }
             try check(id)
             return result
         } catch {
-            if detailTasks[title.id]?.id == pending.id { detailTasks[title.id] = nil }
+            if detailTasks[selection]?.id == pending.id { detailTasks[selection] = nil }
             try check(id)
             if let error = error as? PrimeDeviceError, error == .sessionExpired { failed(error, operation: id) }
             throw error
         }
     }
 
-    private func acceptDetails(_ details: LibraryTitleDetails, operation id: UUID) throws {
+    private func acceptDetails(_ details: LibraryTitleDetails, for selection: LibraryTitle.DetailIdentity, operation id: UUID) throws {
         try check(id)
-        detailCache[details.titleID] = (details, Date())
+        detailCache[selection] = (details, Date())
     }
 
     func probePlayback(for title: LibraryTitle, material: PrimeDevicePlayback.Material) async throws -> PrimeDevicePlayback.Report {

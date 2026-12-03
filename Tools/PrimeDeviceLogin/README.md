@@ -354,3 +354,5 @@ python3 Tools/PrimeDeviceLogin/prime_playback_inspect.py \
 ```
 
 ScriptGod's `StreamReporter` creates a local playback-session UUID, and `AmazonApiService.getPlaybackInfo` accepts it as an optional correlation parameter. This diagnostic repeats the existing certificate metadata request as a positive control. Only if the control confirms the known resources, it repeats that request with a fresh local correlation UUID. The UUID is not exported. The report compares recognized session field presence, schema completeness and the previously verified resource shapes. It does not interpret any returned session token as authorization, send playback reporting events, request a license or retrieve media playlists. A local correlation ID is not a server-issued handoff. A negative comparison is limited to the recognized fields and the observed responses.
+
+If the candidate request succeeds only after an HTTP 401 and token renewal, the result is `session_metadata_inconclusive` with reason `candidate_session_refreshed`. The control and successful candidate then used different credentials, so a response change cannot be attributed to the UUID.

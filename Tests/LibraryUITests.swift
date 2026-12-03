@@ -2,6 +2,79 @@ import XCTest
 
 final class LibraryUITests: XCTestCase {
     @MainActor
+    func testLibraryAxinomPlaybackLifecycle() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments.append("--ui-test-playback-milestones")
+        #if targetEnvironment(simulator)
+        app.launchArguments.append("--ui-test-library-axinom")
+        #else
+        XCTAssertEqual(Bundle.main.bundleIdentifier, "org.playbacklab.AxinomLibraryUITests.xctrunner")
+        XCTAssertEqual(Bundle(for: LibraryUITests.self).bundleIdentifier, "org.playbacklab.AxinomLibraryUITests")
+        #endif
+        app.launch()
+        let remote = XCUIRemote.shared
+        let protected = app.buttons["library-poster-film-gezeiten"]
+        let second = app.buttons["library-poster-film-archiv-kino"]
+        XCTAssertTrue(protected.waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["library-source"].label.contains("Axinom"))
+        XCTAssertTrue(hasFocus(protected))
+
+        func awaitMilestones(_ expected: [String], onPlayer: Bool, timeout: TimeInterval = 55,
+                             file: StaticString = #filePath, line: UInt = #line) {
+            let status = app.staticTexts.matching(identifier: onPlayer ? "library-player-milestones" : "library-detail-milestones")
+            let wait = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                status.allElementsBoundByIndex.contains { element in
+                    expected.allSatisfy { element.label.contains($0) }
+                }
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: timeout), .completed,
+                           "Expected \(expected), observed \(status.allElementsBoundByIndex.map(\.label))",
+                           file: file, line: line)
+        }
+
+        for (poster, title, isFirst) in [(protected, "Am Rand der Gezeiten", true), (second, "Archiv aus Glas", false)] {
+            if !isFirst { remote.press(.right) }
+            XCTAssertTrue(hasFocus(poster))
+            remote.press(.select)
+            XCTAssertTrue(app.staticTexts["library-detail-title"].waitForExistence(timeout: 8))
+            XCTAssertEqual(app.staticTexts["library-detail-title"].label, title)
+            let play = app.buttons["library-playback-start"]
+            moveDown(to: play)
+            let detailStatus = app.staticTexts["library-detail-milestones"]
+            XCTAssertFalse(detailStatus.exists && detailStatus.label.contains("playback_stopped"))
+            remote.press(.select)
+            #if targetEnvironment(simulator)
+            if isFirst {
+                awaitMilestones(["playback_context_available", "manifest_loaded", "fairplay_unavailable"], onPlayer: false)
+                remote.press(.menu)
+                XCTAssertTrue(hasFocus(poster))
+                continue
+            }
+            #endif
+            var milestones = ["playback_context_available", "manifest_loaded", "player_presented",
+                              "first_frame_displayable", "playback_progressing"]
+            #if !targetEnvironment(simulator)
+            milestones.append("content_key_accepted")
+            #endif
+            awaitMilestones(milestones, onPlayer: true)
+            XCTAssertFalse(app.staticTexts["library-player-milestones"].label.contains("playback_stopped"))
+            remote.press(.menu)
+            // AVKit can consume the first Menu press to dismiss its transport controls.
+            let stopped = app.staticTexts.matching(NSPredicate(
+                format: "identifier == %@ AND label CONTAINS %@", "library-detail-milestones", "playback_stopped"
+            )).firstMatch
+            if !stopped.waitForExistence(timeout: 3), app.staticTexts["library-player-milestones"].exists {
+                remote.press(.menu)
+            }
+            awaitMilestones(milestones + ["cleanup_completed", "playback_stopped"], onPlayer: false, timeout: 10)
+            XCTAssertTrue(app.buttons["library-detail-back"].exists)
+            remote.press(.menu)
+            XCTAssertTrue(hasFocus(poster))
+        }
+    }
+
+    @MainActor
     func testMovieGridRestoresFocusAfterBack() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -296,10 +369,11 @@ final class LibraryUITests: XCTestCase {
         let retry = app.buttons["library-prime-retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 8))
         XCTAssertTrue(first.exists)
-        XCUIRemote.shared.press(.up)
         focusPrimeControl("library-prime-retry", in: app, enterFromGrid: true)
         XCUIRemote.shared.press(.select)
-        XCTAssertTrue(app.buttons["library-poster-film-prime-laterne"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["library-prime-refresh"].waitForExistence(timeout: 8))
+        focusFirstPoster(first)
+        moveDown(to: app.buttons["library-poster-film-prime-laterne"])
         XCTAssertFalse(retry.exists)
     }
 
@@ -316,10 +390,9 @@ final class LibraryUITests: XCTestCase {
         focusFirstPoster(first)
         XCUIRemote.shared.press(.down)
         XCTAssertTrue(app.buttons["library-prime-retry"].waitForExistence(timeout: 8))
-        XCUIRemote.shared.press(.up)
         focusPrimeControl("library-prime-retry", in: app, enterFromGrid: true)
         XCUIRemote.shared.press(.select)
-        XCTAssertTrue(later.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["library-prime-refresh"].waitForExistence(timeout: 8))
 
         let seriesTab = app.buttons["library-tab-primeSeries"]
         for _ in 0..<3 where !seriesTab.hasFocus { XCUIRemote.shared.press(.left) }
@@ -330,8 +403,6 @@ final class LibraryUITests: XCTestCase {
         XCUIRemote.shared.press(.left)
         XCTAssertTrue(hasFocus(app.buttons["library-tab-primeMovies"]))
         XCUIRemote.shared.press(.select)
-        XCTAssertTrue(later.waitForExistence(timeout: 8))
-
         focusFirstPoster(first)
         moveDown(to: later)
         XCUIRemote.shared.press(.select)
@@ -387,7 +458,16 @@ final class LibraryUITests: XCTestCase {
     private func focusPrimeControl(_ id: String, in app: XCUIApplication, enterFromGrid: Bool) {
         let target = app.buttons[id]
         let remote = XCUIRemote.shared
-        if enterFromGrid { remote.press(.up) }
+        if enterFromGrid {
+            let controls = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'library-tab-' OR identifier IN %@",
+                ["library-favorites-only", "library-prime-refresh", "library-prime-retry"]
+            ))
+            for _ in 0..<4 {
+                if controls.allElementsBoundByIndex.contains(where: { $0.hasFocus }) { break }
+                remote.press(.up)
+            }
+        }
         for _ in 0..<6 where !target.hasFocus { remote.press(.right) }
         XCTAssertTrue(hasFocus(target), id)
     }
@@ -402,7 +482,7 @@ final class LibraryUITests: XCTestCase {
 
     @MainActor
     private func moveDown(to element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<4 where !element.hasFocus {
+        for _ in 0..<4 where !element.exists || !element.hasFocus {
             XCUIRemote.shared.press(.down)
         }
         XCTAssertTrue(hasFocus(element), file: file, line: line)

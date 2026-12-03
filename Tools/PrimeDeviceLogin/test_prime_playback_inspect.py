@@ -206,6 +206,29 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                     self.assertEqual(len(api.requests), count)
                     self.assertEqual(len(reports), count)
 
+    def test_watch_session_comparison_is_inconclusive_after_candidate_token_refresh(self):
+        active = session()
+        baseline = resource_body()
+        baseline["fairPlayApplicationCertificate"] = {
+            "encodedApplicationCertificate": "fixture-private-certificate"
+        }
+        candidate = dict(baseline, sessionization={"sessionHandoffToken": "fixture-private-handoff"})
+        api = ScriptedAPI([(200, baseline), (401, {}), (200, candidate)])
+
+        def renew(transport, current):
+            current.access_token = "fixture-renewed-access-token"
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(login, "refresh_session", side_effect=renew):
+            reports, comparison = probe.inspect_watch_session_comparison(
+                api, active, Path(folder) / "session.json", item())
+
+        self.assertEqual(reports[1]["resources"]["attempt_http_statuses"], [401, 200])
+        self.assertEqual(len(api.requests), 3)
+        self.assertNotEqual(api.requests[0][3]["Authorization"], api.requests[2][3]["Authorization"])
+        self.assertTrue(comparison["candidate"]["handoff_nonempty_string_present"])
+        self.assertEqual(comparison["result"], "session_metadata_inconclusive")
+        self.assertEqual(comparison["reason"], "candidate_session_refreshed")
+
     def test_native_detail_request_matches_existing_swift_detail_profile(self):
         active = session()
         url, headers = probe.build_detail_request(active, item())
@@ -378,6 +401,52 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
                     else:
                         self.assertIsNone(report["metadata"])
                     self.assertEqual(len(api.requests), 1)
+
+    def test_detail_service_errors_override_purchase_at_each_level(self):
+        title = {"title": TITLE, "titleId": CATALOG_ID,
+                 "playbackActions": [{"userEntitlementMetadata": {"entitlementType": "PURCHASE"}}]}
+        for location in ("root", "resource", "selectedSeason"):
+            for field in ("error", "errorId"):
+                for value in (None, "fixture-error"):
+                    with self.subTest(location=location, field=field, value=value):
+                        resource = dict(title, selectedSeason=dict(title))
+                        root = {"resource": resource}
+                        node = {"root": root, "resource": resource, "selectedSeason": resource["selectedSeason"]}[location]
+                        node.update({"error": value} if field == "error" else {"metadata": {"errorId": value}})
+                        report = probe.inspect_detail(ScriptedAPI([(200, root)]), session(), None, item())
+                        if value is None:
+                            self.assertEqual(report["metadata"]["library_action_metadata"]["actions"][0]["entitlement_type"],
+                                             "PURCHASE")
+                        else:
+                            self.assertEqual(report["result"], "detail_service_error")
+                            self.assertIsNone(report["metadata"])
+
+    def test_detail_identity_keeps_namespaces_and_checks_every_known_field(self):
+        selected = item()
+        selected["identifiers"]["asin"] = "fixture-secondary-asin"
+        selected["identifiers"]["linkAction.titleId"] = "fixture-link-title"
+        for resource, expected in [
+                ({"catalogId": CATALOG_ID}, "confirmed"),
+                ({"titleId": "fixture-link-title"}, "confirmed"),
+                ({"id": "fixture-secondary-asin"}, "unconfirmed"),
+                ({"playbackId": CATALOG_ID}, "unconfirmed"),
+                ({"catalogId": CATALOG_ID, "asin": "different"}, "mismatched")]:
+            with self.subTest(expected=expected):
+                self.assertEqual(probe._detail_identity(resource, selected), expected)
+
+    def test_detail_title_gti_for_short_library_link(self):
+        link = "B000000001"
+        gti = "amzn1.dv.gti.00000000-0000-0000-0000-000000000001"
+        other = "amzn1.dv.gti.00000000-0000-0000-0000-000000000002"
+        selected = {"id": link, "identifiers": {"linkAction.titleId": link, "id": gti, "asin": link}}
+        for resource, expected in [
+                ({"titleId": gti}, "confirmed"), ({"titleId": link}, "confirmed"),
+                ({"titleId": other, "asin": link}, "mismatched"),
+                ({"titleId": gti, "asin": "B000000002"}, "mismatched")]:
+            with self.subTest(resource=resource):
+                self.assertEqual(probe._detail_identity(resource, selected), expected)
+        del selected["identifiers"]["id"]
+        self.assertEqual(probe._detail_identity({"titleId": gti}, selected), "unconfirmed")
 
     def test_detail_metadata_cli_never_initializes_media_transport(self):
         active = session()

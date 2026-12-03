@@ -94,6 +94,31 @@ struct LibraryTitle: Decodable, Equatable, Identifiable, Sendable {
     var amazonCatalogID: String? = nil
     var amazonIdentifiers: [String: String]? = nil
     var artworkKind: ArtworkKind? = nil
+
+    /// Stable across display updates, distinct when a refreshed row changes its title or edition.
+    struct DetailIdentity: Hashable, Sendable {
+        let localID: LibraryID
+        let kind: Kind
+        let editionID: LibraryID?
+        let catalogID: String?
+        let identifiers: [String: String]
+
+        /// A mobile detail may echo the short navigation ID or the full GTI of that row.
+        func knownTitleID(for returned: String?) -> String? {
+            if let explicit = identifiers["titleId"] { return explicit }
+            guard let link = identifiers["linkAction.titleId"] else { return nil }
+            if link == catalogID, returned?.hasPrefix("amzn1.dv.gti.") == true {
+                guard let gti = identifiers["id"], gti.hasPrefix("amzn1.dv.gti.") else { return nil }
+                return gti
+            }
+            return link
+        }
+    }
+
+    var detailIdentity: DetailIdentity {
+        DetailIdentity(localID: id, kind: kind, editionID: edition?.id,
+                       catalogID: amazonCatalogID, identifiers: amazonIdentifiers ?? [:])
+    }
 }
 
 /// Optional title metadata returned when the user opens a library item.
@@ -108,6 +133,33 @@ struct LibraryTitleDetails: Equatable, Sendable {
     var imdbRating: Double? = nil
     var imdbRatingCount: Int? = nil
     var isTrailerAvailable: Bool? = nil
+    // Title-bound detail response, retained only in the account's in-memory cache.
+    // nil means the service did not supply an attributable, complete action list.
+    var playbackOffers: LibraryPlaybackOffers? = nil
+}
+
+struct LibraryPlaybackOffers: Equatable, Sendable {
+    let catalogItemID: String
+    let actions: [LibraryPlaybackOffer]
+}
+
+/// One advertised detail action. The service can advertise multiple offers for
+/// the same material. None of these fields grants a license or identifies a local edition.
+struct LibraryPlaybackOffer: Equatable, Sendable {
+    let material: String?
+    let playbackID: String?
+    let offerASIN: String?
+    let videoSourceID: String?
+    let entitlementType: String?
+    let consumptionType: String?
+    let consumable: Bool?
+    let videoQuality: String?
+    let playbackResolution: String?
+    let rentalClockStarted: Bool?
+    let rentalHoursToStart: Int?
+    let rentalHoursToPlay: Int?
+    let windowStart: Int64?
+    let windowEnd: Int64?
 }
 
 struct LibraryAcquisition: Decodable, Equatable, Sendable {

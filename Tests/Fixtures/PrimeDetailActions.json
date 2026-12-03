@@ -1,0 +1,82 @@
+{
+  "scriptGodMovie": {
+    "resource": {
+      "title": "Fixture subscription",
+      "titleId": "catalog-subscription",
+      "playbackActions": [
+        {
+          "videoMaterialType": "Feature",
+          "playbackId": "offer-subscription",
+          "userPlaybackMetadata": {
+            "offerAsin": "offer-subscription",
+            "videoSourceId": "source-subscription",
+            "consumable": true,
+            "consumptionType": "STREAM",
+            "playbackResolution": "RES_576P",
+            "videoQuality": "SD"
+          },
+          "userEntitlementMetadata": {
+            "entitlementType": "PRIME_SUBSCRIPTION",
+            "isRentalClockStarted": null,
+            "rentalTermHoursToPlayback": null,
+            "rentalTermHoursToStart": null
+          }
+        }
+      ]
+    }
+  },
+  "scriptGodFreeEpisode": {
+    "resource": {
+      "title": "Fixture free",
+      "titleId": "catalog-free",
+      "playbackActions": [
+        {
+          "videoMaterialType": "Feature",
+          "playbackId": "offer-free",
+          "userPlaybackMetadata": {
+            "offerAsin": "offer-free",
+            "videoSourceId": "source-free",
+            "consumable": true,
+            "consumptionType": "STREAM",
+            "playbackResolution": "RES_576P",
+            "videoQuality": "SD"
+          },
+          "userEntitlementMetadata": {
+            "entitlementType": "FREE",
+            "isRentalClockStarted": null,
+            "rentalTermHoursToPlayback": null,
+            "rentalTermHoursToStart": null
+          }
+        }
+      ]
+    }
+  },
+  "nativePurchase": {
+    "resource": {
+      "title": "Fixture purchase",
+      "titleId": "catalog-purchase",
+      "playbackActions": [
+        {
+          "videoMaterialType": "Feature",
+          "playbackId": "offer-purchase",
+          "userPlaybackMetadata": {
+            "offerAsin": "offer-purchase",
+            "videoSourceId": "source-purchase",
+            "consumable": true,
+            "consumptionType": "STREAM",
+            "playbackResolution": "RES_576P",
+            "videoQuality": "SD"
+          },
+          "userEntitlementMetadata": {
+            "entitlementType": "PURCHASE",
+            "isRentalClockStarted": null,
+            "rentalTermHoursToPlayback": null,
+            "rentalTermHoursToStart": null,
+            "windowStart": 1700000000,
+            "windowEnd": null
+          }
+        }
+      ]
+    }
+  }
+}

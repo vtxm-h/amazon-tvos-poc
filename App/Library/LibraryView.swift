@@ -125,6 +125,7 @@ struct LibraryView: View {
                         LibraryTitleView(title: title, catalog: catalog, playbackSessions: playbackSessions,
                                          loadDetails: loadTitleDetails, checkPlayback: checkPlayback,
                                          loadTrailerURL: loadTrailerURL)
+                            .id(title.detailIdentity)
                     }
                 case let .prime(id, child):
                     if let selectedPrime, selectedPrime.id == id,

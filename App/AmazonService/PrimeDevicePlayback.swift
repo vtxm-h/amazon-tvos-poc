@@ -1,5 +1,4 @@
 import Foundation
-import Security
 #if os(tvOS) && !targetEnvironment(simulator)
 import AVFoundation
 #endif
@@ -99,6 +98,9 @@ struct PrimeDevicePlayback: Sendable {
         // Structural DER decoding only, not a certificate trust or license check.
         var certificateDERReadable: Bool? = nil
         var spcStatus: SPCStatus? = nil
+        var responseShape = AmazonResourceResponse.Shape.unrecognized
+        var renditionMatches = false
+        var renditionEntitlement = "unconfirmed"
 
         /// Fixed vocabulary only: never includes server strings, URLs or token values.
         var diagnostic: String {
@@ -107,6 +109,7 @@ struct PrimeDevicePlayback: Sendable {
                 + " manifest=\(manifestFormat.rawValue) fairplay_certificate=\(hasFairPlayCertificate)"
                 + " fairplay_keys=\(hasFairPlayKeyIDs) session_handoff=\(hasSessionHandoff)"
                 + " certificate_der=\(certificateDERReadable.map { $0 ? "readable" : "invalid" } ?? "not_checked")"
+                + " response_shape=\(responseShape.rawValue) rendition_matches=\(renditionMatches) rendition_entitlement=\(renditionEntitlement)"
                 + " spc=\(spcStatus?.rawValue ?? "not_checked")"
         }
 
@@ -146,6 +149,7 @@ struct PrimeDevicePlayback: Sendable {
                 + " · Zertifikat angefordert: \(requestedProfile == .appleHLSCertificateExperiment ? "ja" : "nein")"
                 + " · FairPlay-Zertifikat: \(certificateStatus)"
                 + " · Schlüsselkennungen: \(hasFairPlayKeyIDs ? "ja" : "nein")"
+                + " · Rendition-Angebot: \(renditionEntitlement)"
                 + " · Sitzungshandoff: \(hasSessionHandoff ? "ja" : "nein")"
         }
     }
@@ -162,9 +166,10 @@ struct PrimeDevicePlayback: Sendable {
     ) async throws -> Report {
         let response = try await requestResources(for: title, material: material, deviceID: deviceID,
                                                   profile: profile, send: send)
-        var report = Self.report(response, material: material, profile: profile)
+        let resource = try? AmazonResourceResponse(response.data)
+        var report = Self.report(response, resource: resource, title: title, material: material, profile: profile)
         if let checkSPC, material == .feature, profile == .appleHLSCertificateExperiment {
-            if let input = Self.spcInput(response, title: title, report: report) {
+            if let input = Self.spcInput(response, resource: resource, title: title, report: report) {
                 try Task.checkCancellation()
                 report.spcStatus = try await checkSPC(input)
                 try Task.checkCancellation()
@@ -179,16 +184,13 @@ struct PrimeDevicePlayback: Sendable {
     // Feature rendition of a customer-library title are eligible. No media
     // URL or credentials are passed into the local SPC diagnostic.
     private static func spcInput(
-        _ response: PrimeDeviceHTTPResponse, title: LibraryTitle, report: Report
+        _ response: PrimeDeviceHTTPResponse, resource: AmazonResourceResponse?, title: LibraryTitle, report: Report
     ) -> SPCInput? {
         guard title.inCustomerLibrary == true, report.outcome == .resourcesReturned,
               report.manifestFormat == .hls, report.certificateDERReadable == true,
-              report.hasFairPlayKeyIDs, let requestedID = title.amazonCatalogID,
+              report.hasFairPlayKeyIDs, report.renditionMatches,
               let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any],
               root["vodPlaybackUrls"] == nil, root["audioVideoUrls"] == nil,
-              let rendition = root["returnedTitleRendition"] as? [String: Any],
-              rendition["videoMaterialType"] as? String == Material.feature.rawValue,
-              (rendition["asin"] as? String == requestedID || rendition["titleId"] as? String == requestedID),
               let playback = root["playbackUrls"] as? [String: Any],
               let sets = playback["urlSets"] as? [String: [String: Any]],
               let selectedID = playback["defaultUrlSetId"] as? String,
@@ -201,12 +203,7 @@ struct PrimeDevicePlayback: Sendable {
               let key = keys.first, key.prefix(6).lowercased() == "skd://",
               (7...200).contains(key.utf8.count),
               !key.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              let certificate = root["fairPlayApplicationCertificate"] as? [String: Any],
-              certificate["result"] == nil,
-              certificate["error"] == nil || certificate["error"] is NSNull,
-              let encoded = nonempty(certificate["encodedApplicationCertificate"]),
-              encoded.utf8.count <= 90_000, let der = Data(base64Encoded: encoded),
-              SecCertificateCreateWithData(nil, der as CFData) != nil
+              resource?.certificateSource == .direct, let der = resource?.certificate
         else { return nil }
         if let errors = root["errorsByResource"], !(errors is NSNull) {
             guard let entries = errors as? [String: Any],
@@ -253,13 +250,11 @@ struct PrimeDevicePlayback: Sendable {
     ) async throws -> URL {
         let response = try await requestResources(for: title, material: .trailer, deviceID: deviceID,
                                                   profile: .appleHLSExperiment, send: send)
-        let report = Self.report(response, material: .trailer, profile: .appleHLSExperiment)
+        let resource = try? AmazonResourceResponse(response.data)
+        let report = Self.report(response, resource: resource, title: title, material: .trailer, profile: .appleHLSExperiment)
         guard report.outcome == .resourcesReturned, report.manifestFormat == .hls,
               let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any],
-              let requestedID = title.amazonCatalogID,
-              let rendition = root["returnedTitleRendition"] as? [String: Any],
-              rendition["videoMaterialType"] as? String == Material.trailer.rawValue,
-              (rendition["asin"] as? String == requestedID || rendition["titleId"] as? String == requestedID),
+              report.renditionMatches,
               let playback = root["playbackUrls"] as? [String: Any],
               let sets = playback["urlSets"] as? [String: [String: Any]],
               let selectedID = playback["defaultUrlSetId"] as? String,
@@ -330,83 +325,45 @@ struct PrimeDevicePlayback: Sendable {
         return response
     }
 
-    private static func report(_ response: PrimeDeviceHTTPResponse, material: Material, profile: Profile) -> Report {
-        let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any] ?? [:]
-        let playback = root["playbackUrls"] as? [String: Any]
-        let sets = playback?["urlSets"] as? [String: [String: Any]]
-        let defaultSet = (playback?["defaultUrlSetId"] as? String).flatMap { sets?[$0] }
-        let urls = defaultSet?["urls"] as? [String: Any]
-        let manifest = urls?["manifest"] as? [String: Any]
-        let legacy = root["audioVideoUrls"] as? [String: Any]
-        let legacySets = legacy?["avCdnUrlSets"] as? [[String: Any]]
-        let legacyURLs = legacySets?.first?["avUrlInfoList"] as? [[String: Any]]
-
-        // The separate FairPlay VOD shape is observed in the existing Apple player path.
-        // Presence is reported only; it is not sufficient to issue a playback context.
-        let vod = (root["vodPlaybackUrls"] as? [String: Any])?["result"] as? [String: Any]
-        let appleURLs = vod?["playbackUrls"] as? [String: Any]
-        let appleSets = appleURLs?["urlSets"] as? [[String: Any]] ?? []
-        let appleCandidates: [[String: Any]]
-        if let defaultID = appleURLs?["defaultUrlSetId"] as? String {
-            appleCandidates = appleSets.filter { $0["urlSetId"] as? String == defaultID }
-        } else { appleCandidates = appleSets }
-        let appleSet = appleCandidates.count == 1 ? appleCandidates.first : nil
-        let rawURL = nonempty(manifest?["url"]) ?? nonempty(legacyURLs?.first?["url"]) ?? nonempty(appleSet?["url"])
-        let format: Report.ManifestFormat
-        if let rawURL, let url = URL(string: rawURL, encodingInvalidCharacters: false),
-           url.scheme?.lowercased() == "https", url.host != nil, url.user == nil, url.password == nil,
-           url.fragment == nil {
-            switch url.pathExtension.lowercased() {
-            case "mpd": format = .dash
-            case "m3u8": format = .hls
-            default: format = .other
-            }
-        } else { format = .none }
-
-        let resourceErrors = root["errorsByResource"] as? [String: Any] ?? [:]
-        let errors = [root["error"], resourceErrors["PlaybackUrls"], resourceErrors["AudioVideoUrls"],
-                      resourceErrors["FairPlayApplicationCertificate"],
-                      (root["vodPlaybackUrls"] as? [String: Any])?["error"]].compactMap { $0 }.filter { !($0 is NSNull) }
-        let noRights = errors.contains { error in
-            (error as? [String: Any])?["errorCode"] as? String == "PRS.NoRights"
-        }
+    private static func report(_ response: PrimeDeviceHTTPResponse, resource: AmazonResourceResponse?,
+                               title: LibraryTitle, material: Material, profile: Profile) -> Report {
         let outcome: Report.Outcome
-        if !(200..<300).contains(response.status) { outcome = .httpError }
-        else if noRights { outcome = .noRights }
-        else if !errors.isEmpty { outcome = .serviceError }
-        else if format != .none { outcome = .resourcesReturned }
-        else { outcome = .unrecognizedResponse }
-
-        // The measured CDP response contains the certificate directly; the
-        // earlier Safari response wraps the same field in a result object.
-        let certificateObject = root["fairPlayApplicationCertificate"] as? [String: Any]
-        let direct = nonempty(certificateObject?["encodedApplicationCertificate"])
-        let wrapped = nonempty((certificateObject?["result"] as? [String: Any])?["encodedApplicationCertificate"])
-        let encodedCertificate = direct != nil && wrapped != nil ? nil : (direct ?? wrapped)
-        let derReadable: Bool? = encodedCertificate.map { value in
-            guard value.utf8.count <= 90_000, let der = Data(base64Encoded: value) else { return false }
-            return SecCertificateCreateWithData(nil, der as CFData) != nil
+        switch resource?.failure {
+        case .noRights: outcome = .noRights
+        case .rejected: outcome = .serviceError
+        case nil: outcome = resource?.url == nil ? .unrecognizedResponse : .resourcesReturned
+        default: outcome = .unrecognizedResponse
         }
-        // The live GetPlaybackResources response uses the legacy dictionary URL-set
-        // shape: playbackUrls.urlSets[defaultUrlSetId].urls.manifest.fairplayKeyIds.
-        // Never borrow key identifiers from an unselected fallback CDN or another
-        // response shape. Modern VOD keys remain supported for the Safari reference.
-        let keyIDs: [String]
-        if nonempty(manifest?["url"]) != nil {
-            keyIDs = manifest?["fairplayKeyIds"] as? [String] ?? []
-        } else if nonempty(legacyURLs?.first?["url"]) != nil {
-            keyIDs = legacyURLs?.first?["fairplayKeyIds"] as? [String] ?? []
-        } else {
-            keyIDs = appleSet?["fairplayKeyIds"] as? [String] ?? []
+        let format: Report.ManifestFormat
+        switch resource?.url?.pathExtension.lowercased() {
+        case "m3u8": format = .hls
+        case "mpd": format = .dash
+        case nil: format = .none
+        default: format = .other
         }
-        let session = root["sessionization"] as? [String: Any]
-        return Report(material: material, requestedProfile: profile, httpStatus: response.status, outcome: outcome, manifestFormat: format,
-            hasFairPlayCertificate: encodedCertificate != nil,
-            hasFairPlayKeyIDs: keyIDs.contains { key in
-                key.utf8.count <= 1_006 && key.count > 6 && key.prefix(6).lowercased() == "skd://"
-            },
-            hasSessionHandoff: nonempty(session?["sessionHandoffToken"]) != nil,
-            certificateDERReadable: derReadable)
+        let present = resource?.hasCertificate == true
+        let rendition = resource?.rendition
+        let identity = title.detailIdentity
+        let matches = rendition.map { candidate in
+            guard let requested = identity.catalogID, candidate.material == material.rawValue,
+                  candidate.asin == requested || candidate.titleID == requested else { return false }
+            var expectedTitleID = identity.knownTitleID(for: candidate.titleID)
+            if let returned = candidate.titleID, returned.hasPrefix("amzn1.dv.gti.") {
+                // A short ASIN echo cannot establish a second, unverified full title identity.
+                let catalogGTI = identity.identifiers["id"].flatMap { $0.hasPrefix("amzn1.dv.gti.") ? $0 : nil }
+                if let catalogGTI, catalogGTI != returned { return false }
+                expectedTitleID = expectedTitleID ?? catalogGTI
+            }
+            return !candidate.conflicts(knownASIN: identity.identifiers["asin"], knownTitleID: expectedTitleID ?? requested)
+        } ?? false
+        return Report(material: material, requestedProfile: profile, httpStatus: response.status,
+                      outcome: (200..<300).contains(response.status) ? outcome : .httpError,
+                      manifestFormat: format, hasFairPlayCertificate: present,
+                      hasFairPlayKeyIDs: resource?.keys.isEmpty == false,
+                      hasSessionHandoff: resource?.hasSessionHandoff == true,
+                      certificateDERReadable: present ? resource?.certificate != nil : nil,
+                      responseShape: resource?.shape ?? .unrecognized, renditionMatches: matches, renditionEntitlement: matches && outcome == .resourcesReturned
+                          && (200..<300).contains(response.status) ? rendition?.entitlement ?? "absent" : "unconfirmed")
     }
 
     private static func nonempty(_ value: Any?) -> String? {

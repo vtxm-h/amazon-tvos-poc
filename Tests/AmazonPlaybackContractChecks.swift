@@ -26,6 +26,7 @@ struct AmazonPlaybackContractChecks {
             ("3G unsupported certificate", invalidCertificate),
             ("3H returned title differs", wrongTitle),
             ("4 initial and renewal-like transport outcomes", licenseLifecycle),
+            ("4 HTTP failure and empty key response stop at the license boundary", invalidLicenseResponses),
             ("4 expired resource stops before asset installation", expiredBeforeInstallation),
             ("4 superseded run rejects a late result and cleans up", supersession)
         ]
@@ -156,6 +157,35 @@ struct AmazonPlaybackContractChecks {
         let calls = await mock.calls
         try require(calls == Array(repeating: .init(session: "session-initial", identifier: identifier), count: 4),
                     "the two-argument transport did not retain the fixture session across calls")
+    }
+
+    private static func invalidLicenseResponses() async throws {
+        let payload = try resources([initial], defaultID: initial.origin)
+        let cases: [(status: Int?, body: Data, expectedError: Int?)] = [
+            (200, Fixture.marker, nil),
+            (nil, Fixture.marker, nil),
+            (401, Fixture.marker, 401),
+            (403, Fixture.marker, 403),
+            (500, Fixture.marker, 500),
+            (200, Data(), PlaybackInputError.emptyLicense.errorCode)
+        ]
+        for test in cases {
+            let transport = MockTransport(
+                session: "session-initial", expectedID: initial.identifier,
+                response: LicenseResponse(ckc: test.body, httpStatus: test.status)
+            )
+            let context = try await provider(payload, transport: transport).playbackContext()
+            let fps = try unwrap(context.fairPlay)
+            let identifier = try fps.contentIdentifier(initial.key)
+            do {
+                let response = try await fps.licenseTransport.license(for: Fixture.marker, contentIdentifier: identifier)
+                try require(test.expectedError == nil, "invalid response reached the player boundary")
+                try require(response.ckc == Fixture.marker && response.httpStatus == test.status,
+                            "valid response was changed")
+            } catch let error as PlaybackInputError {
+                try require(error.errorCode == test.expectedError, "incorrect license error")
+            }
+        }
     }
 
     private static func expiredBeforeInstallation() async throws {
@@ -309,10 +339,12 @@ struct AmazonPlaybackContractChecks {
         private let expectedID: Data
         private var allowed = true
         private(set) var calls: [Call] = []
+        private let response: LicenseResponse
 
-        init(session: String, expectedID: Data) {
+        init(session: String, expectedID: Data, response: LicenseResponse = .init(ckc: Fixture.marker, httpStatus: 200)) {
             self.session = session
             self.expectedID = expectedID
+            self.response = response
         }
 
         func setAllowed(_ allowed: Bool) { self.allowed = allowed }
@@ -322,7 +354,7 @@ struct AmazonPlaybackContractChecks {
             guard spc == Fixture.marker else { throw Rejection.unexpectedMarker }
             guard contentIdentifier == expectedID else { throw Rejection.wrongSession }
             guard allowed else { throw Rejection.denied }
-            return LicenseResponse(ckc: Fixture.marker, httpStatus: 200)
+            return response
         }
     }
 
