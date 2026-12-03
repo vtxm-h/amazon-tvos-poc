@@ -24,9 +24,18 @@ struct PrimeDevicePlayback: Sendable {
     enum Profile: String, Equatable, Sendable {
         case scriptGodDASH = "scriptgod_dash"
         case appleHLSExperiment = "apple_hls_experiment"
+        // A single, explicitly marked request variant. The Safari VOD response
+        // contains this resource, but the legacy CDP endpoint may reject it.
+        case appleHLSCertificateExperiment = "apple_hls_certificate_experiment"
 
         var streamingTechnology: String { self == .scriptGodDASH ? "DASH" : "HLS" }
         var drm: String { self == .scriptGodDASH ? "CENC" : "FAIRPLAY" }
+        var desiredResources: String {
+            let baseline = "PlaybackUrls,SubtitleUrls,ForcedNarratives,TransitionTimecodes,TrickplayUrls"
+            return self == .appleHLSCertificateExperiment
+                ? baseline + ",FairPlayApplicationCertificate"
+                : baseline
+        }
     }
 
     struct Report: Equatable, Sendable {
@@ -86,6 +95,7 @@ struct PrimeDevicePlayback: Sendable {
 
         var details: String {
             "HTTP \(httpStatus) · Format: \(manifestFormat.rawValue.uppercased())"
+                + " · Zertifikat angefordert: \(requestedProfile == .appleHLSCertificateExperiment ? "ja" : "nein")"
                 + " · FairPlay-Zertifikat: \(hasFairPlayCertificate ? "ja" : "nein")"
                 + " · Schlüsselkennungen: \(hasFairPlayKeyIDs ? "ja" : "nein")"
                 + " · Sitzungshandoff: \(hasSessionHandoff ? "ja" : "nein")"
@@ -118,7 +128,7 @@ struct PrimeDevicePlayback: Sendable {
             "deviceDrmOverride": profile.drm, "deviceStreamingTechnologyOverride": profile.streamingTechnology,
             "deviceProtocolOverride": "Https", "deviceBitrateAdaptationsOverride": "CVBR,CBR",
             "audioTrackId": "all", "languageFeature": "MLFv2", "videoMaterialType": material.rawValue,
-            "desiredResources": "PlaybackUrls,SubtitleUrls,ForcedNarratives,TransitionTimecodes,TrickplayUrls",
+            "desiredResources": profile.desiredResources,
             "supportedDRMKeyScheme": "DUAL_KEY", "deviceVideoCodecOverride": "H264",
             "deviceHdrFormatsOverride": "None", "deviceVideoQualityOverride": "HD"
         ]
@@ -174,6 +184,7 @@ struct PrimeDevicePlayback: Sendable {
 
         let resourceErrors = root["errorsByResource"] as? [String: Any] ?? [:]
         let errors = [root["error"], resourceErrors["PlaybackUrls"], resourceErrors["AudioVideoUrls"],
+                      resourceErrors["FairPlayApplicationCertificate"],
                       (root["vodPlaybackUrls"] as? [String: Any])?["error"]].compactMap { $0 }.filter { !($0 is NSNull) }
         let noRights = errors.contains { error in
             (error as? [String: Any])?["errorCode"] as? String == "PRS.NoRights"

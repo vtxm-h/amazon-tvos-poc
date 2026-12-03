@@ -10,12 +10,13 @@ enum PrimeDevicePlaybackChecks {
     static func run() async throws {
         try await referenceRequestSeparatesTrailerAndFeature()
         try await appleOverrideRetainsDeviceAndReportsActualFormat()
+        try await certificateResourceRequestChangesOnlyDesiredResources()
         try await legacyAndAppleShapesRemainDiagnostic()
         try await legacyManifestKeysUseSelectedURLSetOnly()
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
-        print("PASS 7 native Prime playback-resource checks with synthetic responses")
+        print("PASS 8 native Prime playback-resource checks with synthetic responses")
     }
 
     private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
@@ -51,6 +52,53 @@ enum PrimeDevicePlaybackChecks {
         let attempts = await rejected.requests
         try require(report.outcome == .httpError && report.summary.contains("HTTP 400") && attempts.count == 1,
                     "an experimental rejection is reported without automatic profile guessing or fallback requests")
+    }
+
+    private static func certificateResourceRequestChangesOnlyDesiredResources() async throws {
+        // A measured Safari VOD response contains FairPlayApplicationCertificate.
+        // This is a *single* experiment against the existing device endpoint,
+        // not proof that the legacy service supports the requested resource.
+        let wire = try Wire([
+            "playbackUrls": ["defaultUrlSetId": "selected", "urlSets": [
+                "selected": ["urls": ["manifest": [
+                    "url": "https://media.example.invalid/feature.m3u8?secret=keep-private",
+                    "fairplayKeyIds": ["skd://synthetic-feature"]
+                ]]]
+            ]]
+        ])
+        let standard = try await PrimeDevicePlayback().probe(
+            for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSExperiment
+        ) { try await wire.send($0) }
+        let certificate = try await PrimeDevicePlayback().probe(
+            for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSCertificateExperiment
+        ) { try await wire.send($0) }
+        let requests = await wire.requests
+        try require(requests.count == 2, "one request for each explicitly selected profile")
+        let queries = requests.map { request in
+            Dictionary(uniqueKeysWithValues: URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+                .queryItems!.map { ($0.name, $0.value ?? "") })
+        }
+        let changed = Set(queries[0].keys.filter { queries[0][$0] != queries[1][$0] })
+        try require(changed == ["desiredResources"],
+                    "the certificate experiment cannot change device, title, region or DRM profile")
+        try require(queries[1]["desiredResources"] == queries[0]["desiredResources"]! + ",FairPlayApplicationCertificate",
+                    "the known Safari certificate resource is requested exactly once")
+        try require(certificate.outcome == .resourcesReturned && certificate.hasFairPlayKeyIDs
+                    && !certificate.hasFairPlayCertificate && certificate.manifestFormat == .hls,
+                    "an HTTP 200 without an actual certificate is still not a licensed playback context")
+        try require(certificate.details.contains("Zertifikat angefordert: ja")
+                    && standard.details.contains("Zertifikat angefordert: nein")
+                    && certificate.diagnostic.contains("requested_profile=apple_hls_certificate_experiment")
+                    && !certificate.details.contains("keep-private") && !certificate.diagnostic.contains("skd://"),
+                    "status is transparent without exposing resources or keys")
+        let error = try Wire(["errorsByResource": [
+            "FairPlayApplicationCertificate": ["errorCode": "synthetic-unsupported-resource"]
+        ]])
+        let failed = try await PrimeDevicePlayback().probe(
+            for: title(), material: .feature, deviceID: deviceID, profile: .appleHLSCertificateExperiment
+        ) { try await error.send($0) }
+        try require(failed.outcome == .serviceError, "a rejected certificate resource is not a successful playback request")
+        try require((await error.requests).count == 1, "failed resource requests cannot trigger profile probing")
     }
 
     private static func referenceRequestSeparatesTrailerAndFeature() async throws {

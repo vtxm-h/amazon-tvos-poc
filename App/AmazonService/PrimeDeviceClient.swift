@@ -294,7 +294,8 @@ actor PrimeDeviceClient: LibraryRepository {
         let deviceID = session.deviceID
         do {
             let result = try await PrimeDevicePlayback().probe(
-                for: title, material: material, deviceID: deviceID, profile: .appleHLSExperiment
+                for: title, material: material, deviceID: deviceID,
+                profile: material == .feature ? .appleHLSCertificateExperiment : .appleHLSExperiment
             ) { [weak self] request in
                 guard let self else { throw CancellationError() }
                 return try await self.authorizedRequest(request, deviceID: deviceID, operation: id)
