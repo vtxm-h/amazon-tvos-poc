@@ -1,5 +1,8 @@
 import Foundation
 import Security
+#if os(tvOS) && !targetEnvironment(simulator)
+import AVFoundation
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -42,6 +45,36 @@ struct PrimeDevicePlayback: Sendable {
         }
     }
 
+    // A diagnostic result only. No SPC, content key, or license is returned.
+    enum SPCStatus: String, Equatable, Sendable {
+        case generated
+        case resourcesNotConfirmed = "resources_not_confirmed"
+        case unavailable
+        case identifierMismatch = "identifier_mismatch"
+        case keyRequestTimedOut = "key_request_timed_out"
+        case generationTimedOut = "generation_timed_out"
+        case generationFailed = "generation_failed"
+
+        var label: String {
+            switch self {
+            case .generated: return "erzeugt"
+            case .resourcesNotConfirmed: return "Ressourcenkontext nicht bestätigt"
+            case .unavailable: return "nur auf physischem Apple TV verfügbar"
+            case .identifierMismatch: return "Schlüsselkennung stimmt nicht überein"
+            case .keyRequestTimedOut: return "keine Schlüsselanforderung erhalten"
+            case .generationTimedOut: return "Zeitlimit bei der Erzeugung"
+            case .generationFailed: return "Erzeugung fehlgeschlagen"
+            }
+        }
+    }
+
+    struct SPCInput: Equatable, Sendable {
+        let certificate: Data
+        let keyIdentifier: String
+    }
+
+    typealias SPCCheck = @Sendable (SPCInput) async throws -> SPCStatus
+
     struct Report: Equatable, Sendable {
         enum Outcome: String, Equatable, Sendable {
             case resourcesReturned = "resources_returned"
@@ -65,6 +98,7 @@ struct PrimeDevicePlayback: Sendable {
         let hasSessionHandoff: Bool
         // Structural DER decoding only, not a certificate trust or license check.
         var certificateDERReadable: Bool? = nil
+        var spcStatus: SPCStatus? = nil
 
         /// Fixed vocabulary only: never includes server strings, URLs or token values.
         var diagnostic: String {
@@ -73,6 +107,7 @@ struct PrimeDevicePlayback: Sendable {
                 + " manifest=\(manifestFormat.rawValue) fairplay_certificate=\(hasFairPlayCertificate)"
                 + " fairplay_keys=\(hasFairPlayKeyIDs) session_handoff=\(hasSessionHandoff)"
                 + " certificate_der=\(certificateDERReadable.map { $0 ? "readable" : "invalid" } ?? "not_checked")"
+                + " spc=\(spcStatus?.rawValue ?? "not_checked")"
         }
 
         var summary: String {
@@ -81,6 +116,9 @@ struct PrimeDevicePlayback: Sendable {
             case .resourcesReturned:
                 switch manifestFormat {
                 case .hls:
+                    if self.material == .feature, let spcStatus {
+                        return "Amazon liefert HLS für diesen Film. SPC: \(spcStatus.label). Kein Lizenzabruf."
+                    }
                     return "Amazon liefert HLS für diesen \(material). Der FairPlay-Lizenzanschluss ist noch offen."
                 case .dash:
                     return requestedProfile != .scriptGodDASH
@@ -119,11 +157,92 @@ struct PrimeDevicePlayback: Sendable {
         material: Material,
         deviceID: String,
         profile: Profile = .scriptGodDASH,
+        checkSPC: SPCCheck? = nil,
         send: @Sendable (URLRequest) async throws -> PrimeDeviceHTTPResponse
     ) async throws -> Report {
         let response = try await requestResources(for: title, material: material, deviceID: deviceID,
                                                   profile: profile, send: send)
-        return Self.report(response, material: material, profile: profile)
+        var report = Self.report(response, material: material, profile: profile)
+        if let checkSPC, material == .feature, profile == .appleHLSCertificateExperiment {
+            if let input = Self.spcInput(response, title: title, report: report) {
+                try Task.checkCancellation()
+                report.spcStatus = try await checkSPC(input)
+                try Task.checkCancellation()
+            } else {
+                report.spcStatus = .resourcesNotConfirmed
+            }
+        }
+        return report
+    }
+
+    // Only the measured direct legacy certificate and the exact selected
+    // Feature rendition of a customer-library title are eligible. No media
+    // URL or credentials are passed into the local SPC diagnostic.
+    private static func spcInput(
+        _ response: PrimeDeviceHTTPResponse, title: LibraryTitle, report: Report
+    ) -> SPCInput? {
+        guard title.inCustomerLibrary == true, report.outcome == .resourcesReturned,
+              report.manifestFormat == .hls, report.certificateDERReadable == true,
+              report.hasFairPlayKeyIDs, let requestedID = title.amazonCatalogID,
+              let root = (try? JSONSerialization.jsonObject(with: response.data)) as? [String: Any],
+              root["vodPlaybackUrls"] == nil, root["audioVideoUrls"] == nil,
+              let rendition = root["returnedTitleRendition"] as? [String: Any],
+              rendition["videoMaterialType"] as? String == Material.feature.rawValue,
+              (rendition["asin"] as? String == requestedID || rendition["titleId"] as? String == requestedID),
+              let playback = root["playbackUrls"] as? [String: Any],
+              let sets = playback["urlSets"] as? [String: [String: Any]],
+              let selectedID = playback["defaultUrlSetId"] as? String,
+              let urls = sets[selectedID]?["urls"] as? [String: Any],
+              let manifest = urls["manifest"] as? [String: Any],
+              let rawURL = nonempty(manifest["url"]),
+              let url = URL(string: rawURL, encodingInvalidCharacters: false),
+              isHLSMediaURL(url),
+              let keys = manifest["fairplayKeyIds"] as? [String], keys.count == 1,
+              let key = keys.first, key.prefix(6).lowercased() == "skd://",
+              (7...200).contains(key.utf8.count),
+              !key.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+              let certificate = root["fairPlayApplicationCertificate"] as? [String: Any],
+              certificate["result"] == nil,
+              certificate["error"] == nil || certificate["error"] is NSNull,
+              let encoded = nonempty(certificate["encodedApplicationCertificate"]),
+              encoded.utf8.count <= 90_000, let der = Data(base64Encoded: encoded),
+              SecCertificateCreateWithData(nil, der as CFData) != nil
+        else { return nil }
+        if let errors = root["errorsByResource"], !(errors is NSNull) {
+            guard let entries = errors as? [String: Any],
+                  entries.values.allSatisfy({ $0 is NSNull }) else { return nil }
+        }
+        return SPCInput(certificate: der, keyIdentifier: key)
+    }
+
+    // A manual AVContentKeySession request, with no asset recipient and no
+    // LicenseTransport. The native framework's SPC is discarded immediately.
+    // The local diagnostic intentionally completes the key request with an
+    // error; it never produces or submits a CKC.
+    @MainActor
+    static func nativeSPCCheck(_ input: SPCInput) async throws -> SPCStatus {
+        try Task.checkCancellation()
+        #if os(tvOS) && !targetEnvironment(simulator)
+        let delegate = PrimeSPCProbeDelegate(input: input)
+        let session = AVContentKeySession(keySystem: .fairPlayStreaming)
+        session.setDelegate(delegate, queue: delegate.queue)
+        defer {
+            delegate.close()
+            session.setDelegate(nil, queue: nil)
+            session.expire()
+        }
+        session.processContentKeyRequest(withIdentifier: input.keyIdentifier, initializationData: nil, options: nil)
+        for _ in 0..<120 {
+            try Task.checkCancellation()
+            if let result = delegate.observation().status { return result }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try Task.checkCancellation()
+        let final = delegate.observation()
+        return final.status ?? (final.received ? .generationTimedOut : .keyRequestTimedOut)
+        #else
+        return .unavailable
+        #endif
     }
 
     /// Preview only: no feature request, license exchange, DRM fallback or key
@@ -148,7 +267,7 @@ struct PrimeDevicePlayback: Sendable {
               let manifest = urls["manifest"] as? [String: Any],
               let rawURL = Self.nonempty(manifest["url"]),
               let url = URL(string: rawURL, encodingInvalidCharacters: false),
-              Self.isTrailerMediaURL(url) else { throw Failure.invalidTrailer }
+              Self.isHLSMediaURL(url) else { throw Failure.invalidTrailer }
         // The absence of this field is not a guarantee of unencrypted media.
         // Never install a preview as a clear context if FairPlay IDs are supplied.
         if let keys = manifest["fairplayKeyIds"], !(keys is NSNull) {
@@ -159,7 +278,7 @@ struct PrimeDevicePlayback: Sendable {
         return url
     }
 
-    private static func isTrailerMediaURL(_ url: URL) -> Bool {
+    private static func isHLSMediaURL(_ url: URL) -> Bool {
         guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               url.fragment == nil, url.port == nil || url.port == 443,
               url.absoluteString.utf8.count <= 16_384, url.pathExtension.lowercased() == "m3u8",
@@ -296,3 +415,73 @@ struct PrimeDevicePlayback: Sendable {
         return value
     }
 }
+
+#if os(tvOS) && !targetEnvironment(simulator)
+/// State is confined to the delegate queue. Neither the native SPC nor any
+/// content-key response is retained, logged or transferred outside AVFoundation.
+private final class PrimeSPCProbeDelegate: NSObject, AVContentKeySessionDelegate, @unchecked Sendable {
+    let queue = DispatchQueue(label: "org.playbacklab.prime-spc-probe")
+    private let input: PrimeDevicePlayback.SPCInput
+    private var active = true
+    private var received = false
+    private var pending: AVContentKeyRequest?
+    private var result: PrimeDevicePlayback.SPCStatus?
+
+    init(input: PrimeDevicePlayback.SPCInput) { self.input = input }
+
+    private static func stopError() -> NSError {
+        NSError(domain: "org.playbacklab.prime-spc-probe", code: 1)
+    }
+
+    func observation() -> (status: PrimeDevicePlayback.SPCStatus?, received: Bool) {
+        queue.sync { (result, received) }
+    }
+
+    func close() {
+        queue.sync {
+            active = false
+            let request = pending
+            pending = nil
+            request?.processContentKeyResponseError(Self.stopError())
+        }
+    }
+
+    func contentKeySession(_ session: AVContentKeySession, didProvide keyRequest: AVContentKeyRequest) {
+        guard active, !received else {
+            keyRequest.processContentKeyResponseError(Self.stopError())
+            return
+        }
+        received = true
+        pending = keyRequest
+        let identifier = keyRequest.identifier as? String ?? (keyRequest.identifier as? URL)?.absoluteString
+        guard identifier == input.keyIdentifier else {
+            complete(.identifierMismatch)
+            return
+        }
+        keyRequest.makeStreamingContentKeyRequestData(
+            forApp: input.certificate, contentIdentifier: Data(input.keyIdentifier.utf8), options: nil
+        ) { [weak self] data, error in
+            // Only a fixed result crosses the completion-handler boundary.
+            let status: PrimeDevicePlayback.SPCStatus =
+                error == nil && data?.isEmpty == false ? .generated : .generationFailed
+            self?.queue.async { [weak self] in self?.complete(status) }
+        }
+    }
+
+    private func complete(_ status: PrimeDevicePlayback.SPCStatus) {
+        guard active, result == nil else { return }
+        result = status
+        let request = pending
+        pending = nil
+        request?.processContentKeyResponseError(Self.stopError())
+    }
+
+    func contentKeySession(
+        _ session: AVContentKeySession, contentKeyRequest keyRequest: AVContentKeyRequest, didFailWithError error: Error
+    ) {
+        guard active, result == nil, pending === keyRequest else { return }
+        pending = nil
+        result = .generationFailed
+    }
+}
+#endif

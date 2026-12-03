@@ -21,7 +21,8 @@ enum PrimeDeviceClientChecks {
         try await playbackProbeUsesSessionAndRenewsRejectedBearer()
         try await playbackProbeAfterLogoutCannotReturnResources()
         try await trailerContextUsesSessionAndRejectsLateResult()
-        print("PASS 12 native Prime-Sitzungsprüfungen mit isolierten Antworten")
+        try await spcDiagnosticCannotReturnAfterLogout()
+        print("PASS 13 native Prime-Sitzungsprüfungen mit isolierten Antworten")
     }
 
     private static func session(expired: Bool = false) -> PrimeDeviceSession {
@@ -119,8 +120,10 @@ enum PrimeDeviceClientChecks {
         try require(status == .signedIn, "saved registration can resume after temporary failure")
     }
 
-    private static func makeClient(_ memory: Memory, _ wire: Wire) -> PrimeDeviceClient {
-        PrimeDeviceClient(transport: PrimeDeviceHTTPTransport { try await wire.send($0) }, credentials: memory.store)
+    private static func makeClient(_ memory: Memory, _ wire: Wire,
+                                   spcCheck: PrimeDevicePlayback.SPCCheck? = nil) -> PrimeDeviceClient {
+        PrimeDeviceClient(transport: PrimeDeviceHTTPTransport { try await wire.send($0) },
+                          credentials: memory.store, spcCheck: spcCheck)
     }
 
     private static func cancellingCallerEndsOTPWait() async throws {
@@ -290,6 +293,40 @@ enum PrimeDeviceClientChecks {
         let query = URLComponents(url: requests[1].url!, resolvingAgainstBaseURL: false)?.queryItems
         try require(query?.first(where: { $0.name == "videoMaterialType" })?.value == "Trailer",
                     "the native preview path cannot request the feature")
+    }
+
+    private static func spcDiagnosticCannotReturnAfterLogout() async throws {
+        let certificate = "MIIBOjCB4AIJAMwtEq1Pap29MAoGCCqGSM49BAMCMCUxIzAhBgNVBAMMGkZhaXJQbGF5UE9DIFBhcnNlciBGaXh0dXJlMB4XDTI2MTEyNzIxMjE1OFoXDTI2MTIwNzIxMjE1OFowJTEjMCEGA1UEAwwaRmFpclBsYXlQT0MgUGFyc2VyIEZpeHR1cmUwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARFTkys+fb1hUCUWYxPLET/1UvxCnn8B6BASAFcRw8CfwXdO7cKWvtZoGOfcl2VwHTnKlASWQzyj+EaIYHaOcL1MAoGCCqGSM49BAMCA0kAMEYCIQCxuiQy0LSQRPskgkM3kdgokUikRMJx6k41xa8FmiBXFwIhAKGuNrzvbTg6iSlbrC4xoOq6aS7wr+cpBr4V+2+X6Mav"
+        let body: [String: Any] = [
+            "returnedTitleRendition": ["titleId": "fixture-movie", "videoMaterialType": "Feature"],
+            "fairPlayApplicationCertificate": ["encodedApplicationCertificate": certificate],
+            "playbackUrls": ["defaultUrlSetId": "selected", "urlSets": [
+                "selected": ["urls": ["manifest": [
+                    "url": "https://fixture.pv-cdn.net/feature.m3u8",
+                    "fairplayKeyIds": ["skd://synthetic-feature"]
+                ]]]
+            ]]
+        ]
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+        let memory = Memory(session())
+        let pause = Pause()
+        let wire = Wire([Reply(200, startup), Reply(200, json)])
+        let client = makeClient(memory, wire, spcCheck: { _ in
+            await pause.enter()
+            return .generated
+        })
+        await client.restore()
+        let title = detailTitle()
+        let pending = Task { try await client.probePlayback(for: title, material: .feature) }
+        await pause.waitUntilEntered()
+        await client.signOut()
+        await pause.release()
+        do {
+            _ = try await pending.value
+            throw Failure(message: "late SPC diagnostic returned after logout")
+        } catch is CancellationError {}
+        let requests = await wire.requests
+        try require(requests.count == 2, "the local diagnostic must not add an authenticated network request")
     }
 
     private static func detailTitle() -> LibraryTitle {

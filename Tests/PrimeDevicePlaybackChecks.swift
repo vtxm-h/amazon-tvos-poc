@@ -14,11 +14,12 @@ enum PrimeDevicePlaybackChecks {
         try await legacyAndAppleShapesRemainDiagnostic()
         try await legacyManifestKeysUseSelectedURLSetOnly()
         try await directCertificateResourceIsRecognizedAndDecoded()
+        try await spcDiagnosticAcceptsOnlyTheBoundFeatureContext()
         try await resourceErrorsAndHTTPStatus()
         try await missingIdentityAndWrongKindMakeNoRequest()
         try await rejectsChangedDestinationAndAmbiguousAppleSet()
         try await trailerContextRequiresBoundPreview()
-        print("PASS 10 native Prime playback-resource checks with synthetic responses")
+        print("PASS 11 native Prime playback-resource checks with synthetic responses")
     }
 
     private static func appleOverrideRetainsDeviceAndReportsActualFormat() async throws {
@@ -246,6 +247,80 @@ enum PrimeDevicePlaybackChecks {
             try require(!report.diagnostic.contains(fixture) && !report.details.contains(fixture)
                         && !report.diagnostic.contains("skd://") && !report.hasSessionHandoff,
                         "certificate values, key identifiers and fabricated handoff stay out of diagnostics")
+        }
+    }
+
+    private static func spcDiagnosticAcceptsOnlyTheBoundFeatureContext() async throws {
+        // This is a self-signed parser fixture. Real native SPC generation is
+        // only measured on a physical tvOS device, never against these bytes.
+        let certificate = "MIIBOjCB4AIJAMwtEq1Pap29MAoGCCqGSM49BAMCMCUxIzAhBgNVBAMMGkZhaXJQbGF5UE9DIFBhcnNlciBGaXh0dXJlMB4XDTI2MTEyNzIxMjE1OFoXDTI2MTIwNzIxMjE1OFowJTEjMCEGA1UEAwwaRmFpclBsYXlQT0MgUGFyc2VyIEZpeHR1cmUwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAARFTkys+fb1hUCUWYxPLET/1UvxCnn8B6BASAFcRw8CfwXdO7cKWvtZoGOfcl2VwHTnKlASWQzyj+EaIYHaOcL1MAoGCCqGSM49BAMCA0kAMEYCIQCxuiQy0LSQRPskgkM3kdgokUikRMJx6k41xa8FmiBXFwIhAKGuNrzvbTg6iSlbrC4xoOq6aS7wr+cpBr4V+2+X6Mav"
+        let key = "skd://synthetic-feature"
+        let selected = title()
+        let requestedID = selected.amazonCatalogID!
+        func payload(material: String = "Feature", id: String? = nil,
+                     keys: [String]? = nil, cert: String? = nil,
+                     mediaURL: String = "https://fixture.pv-cdn.net/feature.m3u8?secret=synthetic") -> [String: Any] {
+            [
+                "returnedTitleRendition": ["titleId": id ?? requestedID, "videoMaterialType": material],
+                "fairPlayApplicationCertificate": ["encodedApplicationCertificate": cert ?? certificate],
+                "playbackUrls": ["defaultUrlSetId": "selected", "urlSets": [
+                    "selected": ["urls": ["manifest": ["url": mediaURL, "fairplayKeyIds": keys ?? [key]]]],
+                    "other": ["urls": ["manifest": ["url": "https://fixture.pv-cdn.net/other.m3u8",
+                                                   "fairplayKeyIds": ["skd://not-selected"]]]]
+                ]]
+            ]
+        }
+        let spy = SPCSpy()
+        let valid = try Wire(payload())
+        let result = try await PrimeDevicePlayback().probe(
+            for: selected, material: .feature, deviceID: deviceID, profile: .appleHLSCertificateExperiment,
+            checkSPC: { input in await spy.check(input) }
+        ) { try await valid.send($0) }
+        let expected = PrimeDevicePlayback.SPCInput(
+            certificate: Data(base64Encoded: certificate)!, keyIdentifier: key)
+        let received = await spy.inputs
+        let requests = await valid.requests
+        try require(received == [expected] && requests.count == 1,
+                    "only the selected direct certificate and its exact identifier reach the local check")
+        try require(result.spcStatus == .generated && result.summary.contains("SPC: erzeugt")
+                    && result.diagnostic.contains("spc=generated") && !result.diagnostic.contains(key)
+                    && !result.details.contains(certificate) && result.summary.contains("Kein Lizenzabruf."),
+                    "only fixed diagnostic status reaches the report")
+        var notInLibrary = selected
+        notInLibrary.inCustomerLibrary = false
+        let invalid: [([String: Any], LibraryTitle)] = [
+            (payload(material: "Trailer"), selected),
+            (payload(id: "different-title"), selected),
+            (payload(keys: [key, "skd://another"]), selected),
+            (payload(keys: ["skd://" + String(repeating: "a", count: 201)]), selected),
+            (payload(cert: "not-a-certificate"), selected),
+            (payload(mediaURL: "https://unrelated.example.invalid/feature.m3u8"), selected),
+            (payload(), notInLibrary)
+        ]
+        for (body, selection) in invalid {
+            let wire = try Wire(body)
+            let report = try await PrimeDevicePlayback().probe(
+                for: selection, material: .feature, deviceID: deviceID, profile: .appleHLSCertificateExperiment,
+                checkSPC: { input in await spy.check(input) }
+            ) { try await wire.send($0) }
+            try require(report.spcStatus == .resourcesNotConfirmed,
+                        "an unconfirmed feature context cannot trigger a native key request")
+        }
+        let trailer = try Wire(payload(material: "Trailer"))
+        let trailerReport = try await PrimeDevicePlayback().probe(
+            for: selected, material: .trailer, deviceID: deviceID, profile: .appleHLSExperiment,
+            checkSPC: { input in await spy.check(input) }
+        ) { try await trailer.send($0) }
+        let finalInputs = await spy.inputs
+        try require(trailerReport.spcStatus == nil && finalInputs == [expected],
+                    "invalid resources and trailer checks never invoke the SPC diagnostic")
+    }
+
+    private actor SPCSpy {
+        private(set) var inputs: [PrimeDevicePlayback.SPCInput] = []
+        func check(_ input: PrimeDevicePlayback.SPCInput) -> PrimeDevicePlayback.SPCStatus {
+            inputs.append(input)
+            return .generated
         }
     }
 

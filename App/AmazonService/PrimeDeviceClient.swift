@@ -21,6 +21,7 @@ actor PrimeDeviceClient: LibraryRepository {
     private let transport: PrimeDeviceHTTPTransport
     private let authentication: PrimeDeviceAuthentication
     private let credentials: PrimeDeviceCredentialStore
+    private let spcCheck: PrimeDevicePlayback.SPCCheck?
     private var session: PrimeDeviceSession?
     private var operation = UUID()
     private var authenticationTask: Task<PrimeDeviceSession, Error>?
@@ -31,14 +32,18 @@ actor PrimeDeviceClient: LibraryRepository {
     private var observers: [UUID: AsyncStream<PrimeDeviceAccountStatus>.Continuation] = [:]
     private(set) var status = PrimeDeviceAccountStatus.signedOut
 
-    init(transport: PrimeDeviceHTTPTransport, credentials: PrimeDeviceCredentialStore) {
+    init(transport: PrimeDeviceHTTPTransport, credentials: PrimeDeviceCredentialStore,
+         spcCheck: PrimeDevicePlayback.SPCCheck? = nil) {
         self.transport = transport
         authentication = PrimeDeviceAuthentication(transport: transport)
         self.credentials = credentials
+        self.spcCheck = spcCheck
     }
 
     static func live() -> PrimeDeviceClient {
-        PrimeDeviceClient(transport: .live(), credentials: .keychain())
+        PrimeDeviceClient(transport: .live(), credentials: .keychain(), spcCheck: { input in
+            try await PrimeDevicePlayback.nativeSPCCheck(input)
+        })
     }
 
     func observations() -> AsyncStream<PrimeDeviceAccountStatus> {
@@ -295,7 +300,8 @@ actor PrimeDeviceClient: LibraryRepository {
         do {
             let result = try await PrimeDevicePlayback().probe(
                 for: title, material: material, deviceID: deviceID,
-                profile: material == .feature ? .appleHLSCertificateExperiment : .appleHLSExperiment
+                profile: material == .feature ? .appleHLSCertificateExperiment : .appleHLSExperiment,
+                checkSPC: spcCheck
             ) { [weak self] request in
                 guard let self else { throw CancellationError() }
                 return try await self.authorizedRequest(request, deviceID: deviceID, operation: id)
