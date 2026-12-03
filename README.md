@@ -140,3 +140,4 @@ Für den Amazon-Kauffilm denselben Gerätetest erst mit einem von Amazon für di
 
 Der [Forschungsstand vom 28. November 2026](docs/REFERENCE_BASELINE.md) verlinkt den vollständigen forensischen Audit, das Register mit 69 Evidenz-IDs und den Reset Point für die Fortsetzung. Das native tvOS-Projekt bleibt aktiv.
 
+Die [Auswertung des Kodi-Forenthreads zu Amazon VOD vom 3. Dezember 2026](docs/research/2026-12-03-kodi-amazon-vod-forenbericht.pdf) dokumentiert alle 80 Seiten. Sie ordnet die Berichte über gekaufte Titel und Geräteregistrierung ein. Ein von Amazon unterstützter FairPlay-Lizenzzugang für eine eigenständige tvOS-App bleibt offen.
