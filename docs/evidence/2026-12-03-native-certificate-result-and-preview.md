@@ -47,3 +47,16 @@ Als einmaliger, ausdrücklich hypothetischer Erkennungstest wird für den bereit
 
 Der Test ist explizit mit `--material Feature --license-resource-probe` auswählbar. Das bisherige Zertifikatsprofil und die Trailer-Wiedergabe bleiben unverändert. Ein konkreter Lizenztransport wird erst implementiert, wenn dessen Schnittstelle und die zum Film und zur bestehenden Anmeldung passende Autorisierung belegt sind. Die neuen synthetischen Tests prüfen die unveränderte Request-Identität, den leeren Body, getrennte Ergebnisse und die vollständige Auslassung privater Inhalte. Kein Live-Ergebnis liegt bislang vor.
 
+## Ergebnis des Lizenzressourcentests
+
+Am 03.12.2026 lieferte der Nutzer `prime-license-report.json` für **From Dusk Till Dawn [dt./OV]**, Profil `apple_hls_license_resource_probe`, aus der separat registrierten Mac-Gerätesitzung. Der Test mit der hypothetischen Ressource `FairPlayLicense` und leerem Request-Body ergab:
+
+- HTTP 200 bei einem Versuch, aber `license_resource_present: false`.
+- `resource_specific_error_present: true`, `service_error_present: true`.
+- Erkannter Fehlercode: `PRS.InvalidRequest`.
+- Keine erfasste Erwähnung einer Challenge, fehlender Pflichtparameter, unbekannter/nicht unterstützter Ressourcen oder eines Autorisierungsfehlers.
+- Ergebnis: `license_resource_error_observed`. Keine Playlist- oder Lizenzdaten wurden abgerufen bzw. übernommen.
+
+Der Aufruf war auf Anwendungsebene ungültig. Der ressourcenspezifische Fehler allein belegt weder, dass der hypothetische Ressourcenname unterstützt wird, noch, dass er unbekannt ist. Aus diesem Report lässt sich kein konkretes erforderliches Challenge-Feld und kein weiterer belastbarer Lizenzrequest ableiten. Es liegt auch keine ausdrückliche Ablehnung der Titelberechtigung vor.
+
+Der direkte HLS-Hauptfilm, die Schlüsselkennungen und das Zertifikatsfeld bleiben bestätigt; die konkrete Lizenzfreigabe und der Hauptfilmstart bleiben offen. Die funktionierende native Trailer-Wiedergabe und der bestehende Player bleiben unverändert. Kein weiterer spekulativer Requestparameter oder Clientwechsel wird aus diesem Befund abgeleitet. Benötigt wird eine belastbare Quelle für den zur bestehenden Sitzung gehörenden, vom Anbieter zugelassenen FairPlay-Lizenzvertrag. Der vorliegende Dokumentationsstand enthält keine Implementierung dieses noch unbekannten Transportes.
