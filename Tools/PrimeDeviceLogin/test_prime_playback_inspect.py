@@ -315,6 +315,79 @@ class PrimePlaybackInspectChecks(unittest.TestCase):
             self.assertEqual(api.requests[-1][-1], b"")
             self.assertEqual(parse_qs(urlsplit(api.requests[-1][2]).query)["desiredResources"], ["FairPlayLicense"])
 
+    def test_license_comparison_appends_only_one_resource_to_confirmed_control(self):
+        active = session()
+        baseline = resource_body()
+        baseline["fairPlayApplicationCertificate"] = {
+            "encodedApplicationCertificate": "fixture-private-certificate"
+        }
+        candidate = dict(baseline)
+        candidate["errorsByResource"] = {"FairPlayLicense": {
+            "errorCode": "PRS.InvalidRequest",
+            "details": [{"message": "Required challenge; fixture-private-message"}]
+        }}
+        api = ScriptedAPI([(200, baseline), (200, candidate)])
+        with tempfile.TemporaryDirectory() as folder:
+            reports, comparison = probe.inspect_license_comparison(
+                api, active, Path(folder) / "session.json", item())
+        self.assertEqual(len(reports), 2)
+        self.assertEqual(comparison, {
+            "result": "baseline_preserved_with_license_resource_error", "candidate_sent": True
+        })
+        requests = api.requests
+        self.assertEqual(len(requests), 2)
+        a = parse_qs(urlsplit(requests[0][2]).query)
+        b = parse_qs(urlsplit(requests[1][2]).query)
+        self.assertEqual({key for key in a if a[key] != b[key]}, {"desiredResources"})
+        self.assertEqual(b["desiredResources"], [a["desiredResources"][0] + ",FairPlayLicense"])
+        self.assertTrue(a["desiredResources"][0].endswith(",FairPlayApplicationCertificate"))
+        self.assertEqual(requests[0][-2:], requests[1][-2:])
+        self.assertEqual(requests[1][-1], b"")
+        self.assertEqual(reports[1]["resources"]["schema"], [])
+        observation = reports[1]["resources"]["license_resource_observation"]
+        self.assertTrue(observation["challenge_mentioned"])
+        self.assertTrue(observation["missing_or_required_mentioned"])
+        self.assertFalse(observation["license_resource_present"])
+        self.assertEqual(observation["recognized_error_codes"], ["PRS.InvalidRequest"])
+        for report in reports:
+            self.assertEqual(report["hls"]["sample_scope"], "not_requested")
+        for value in (MASTER_URL, active.access_token, active.refresh_token, active.device_id,
+                      CATALOG_ID, "fixture-private-certificate", "fixture-private-message"):
+            self.assertNotIn(value, json.dumps(reports))
+
+    def test_license_comparison_stops_when_control_is_not_confirmed(self):
+        active = session()
+        api = ScriptedAPI([(200, resource_body())])
+        with tempfile.TemporaryDirectory() as folder:
+            reports, comparison = probe.inspect_license_comparison(
+                api, active, Path(folder) / "session.json", item())
+        self.assertEqual(comparison, {"result": "control_not_confirmed", "candidate_sent": False})
+        self.assertEqual(len(reports), 1)
+        self.assertEqual(len(api.requests), 1)
+
+    def test_license_comparison_distinguishes_whole_request_failure_and_resource_loss(self):
+        active = session()
+        baseline = resource_body()
+        baseline["fairPlayApplicationCertificate"] = {
+            "encodedApplicationCertificate": "fixture-private-certificate"
+        }
+        cases = (
+            (400, {"error": {"errorCode": "PRS.InvalidRequest"}}, "candidate_request_failed"),
+            (200, {"error": {"errorCode": "PRS.InvalidRequest"}}, "candidate_request_failed"),
+            (200, {"errorsByResource": {"FairPlayLicense": {"errorCode": "PRS.InvalidRequest"}}},
+             "baseline_resources_not_preserved"),
+            (200, baseline, "baseline_preserved_without_explicit_license_resource_error"),
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            for status, response, expected in cases:
+                with self.subTest(expected=expected):
+                    api = ScriptedAPI([(200, baseline), (status, response)])
+                    reports, comparison = probe.inspect_license_comparison(
+                        api, active, Path(folder) / "session.json", item())
+                    self.assertEqual(comparison, {"result": expected, "candidate_sent": True})
+                    self.assertEqual(len(reports), 2)
+                    self.assertEqual(len(api.requests), 2)
+
     def test_schema_includes_heterogeneous_array_fields_without_source_values(self):
         active = session()
         secret_key = "private-dynamic-url-set-id"
