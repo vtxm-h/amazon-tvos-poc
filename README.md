@@ -1,53 +1,55 @@
-# Nativer FairPlay-PoC für Apple TV
+# Native FairPlay Proof of Concept for Apple TV
 
-SwiftUI-App mit einem echten tvOS-Target ab tvOS 17. Die beiden Wiedergabetasten starten je einen öffentlichen Axinom-HLS-Testvektor. Der zweite Vektor verwendet FairPlay Streaming. Auf Apple TV laufen beide in `AVPlayerViewController`.
+SwiftUI application with a native tvOS target (tvOS 17 or later). The two original playback buttons each launch a public Axinom HLS test vector. The second vector uses FairPlay Streaming. On Apple TV, both are played in `AVPlayerViewController`.
 
-## Stand am 27. November 2026
+> **Project status (3 December 2026): paused indefinitely.** This branch documents the earlier proof of concept. The latest saved application and research state is available on [milestone/native-device-library-build4](https://github.com/vtxm-h/amazon-tvos-poc/tree/milestone/native-device-library-build4). Fully native playback of purchased Amazon content has not been demonstrated.
 
-| Prüfung | Status | Ergebnis |
+## Historical status — 27 November 2026
+
+| Check | Status | Result |
 | --- | --- | --- |
-| OpenFlix-Quellprüfung und macOS-Build | PASS | Gepinnte Kopie als arm64-App gebaut und Ad-hoc-Signatur geprüft. 621 JavaScript- und 70 Rust-Tests bestanden. |
-| OpenFlix mit Amazon-Konto | BLOCKED | Der geprüfte Build speichert Anmeldesitzungsdaten und schreibt rohe Playback- und Lizenzdaten in eine Diagnosedatei. |
-| Swift-Playback-Kern und Amazon-Adapter | PASS | Sieben lokale Prüfungen und 23 Amazon-Adapterprüfungen mit isolierten Testdaten. Das App-Projekt verwendet den Swift-5-Sprachmodus. |
-| Klarer HLS-Stream, macOS-CLI | PASS | Manifest 200, erster Frame im Player-Layer darstellbar, 1080p, Zeitfortschritt sowie Pause, Sprung auf 30 s und Fortsetzen. |
-| FairPlay-Testvektor, macOS-CLI | PASS | Manifest, SPC, Lizenz 200, CKC-Annahme, darstellbarer Frame, 1080p, Zeitfortschritt und Steuerung in drei separaten Prozessen bestätigt. Der CLI-Test war stumm und ohne Fenster. |
-| tvOS-Builds | PASS | Xcode 27.2 (27B52) kompiliert App und Tests mit dem Simulator-SDK und die arm64-App mit dem Geräte-SDK. Beide SDKs sind 27.2. Deployment Target ist tvOS 17.0. |
-| Klarer HLS-Stream, tvOS-Simulator | PASS | App installiert und gestartet. Fernbedienung, erster Frame bei 1,381 s, 1080p, Zeitfortschritt und Rückkehr ins Menü im UI-Test nachgewiesen. |
-| Axinom-FairPlay-Einstieg, tvOS-Simulator | PASS | Zertifikat und Testkontext verfügbar, Manifest HTTP 200. Danach meldet die App die Simulatorgrenze und bleibt bedienbar. |
-| Geschützte Hardware-Wiedergabe, Ausgangsversion | PASS | Auf dem Apple TV 4K (3. Generation, tvOS 27.2.1) bestätigte der Nutzer bewegtes Bild und hörbaren Ton. Das Geräteprotokoll enthält SPC, Lizenzantwort und CKC-Annahme. |
-| Installation der Stabilisierungsversion | PASS | Signierter Personal-Team-Build auf dem gekoppelten Apple TV installiert und frisch gestartet. |
-| Stabilitätsabnahme auf Apple TV, Ausgangsbuild | PASS für den Start | Der Nutzer bestätigte den Start nach einer Auswahl und mehrere Wiederholungen mit Bild und Ton. |
-| Gekaufter Film von Amazon.de | BLOCKED | Für diese Client-Identität fehlt ein belegter, von Amazon autorisierter Bezug eines titelgebundenen Wiedergabekontexts. |
+| OpenFlix source review and macOS build | PASS | Pinned copy built as an arm64 app; ad-hoc signature verified. 621 JavaScript and 70 Rust tests passed. |
+| OpenFlix with Amazon account | BLOCKED | The reviewed build stores sign-in session data and writes raw playback and license data to a diagnostic file. |
+| Swift playback core and Amazon adapter | PASS | Seven local checks and 23 Amazon adapter checks using isolated test data. The app project uses Swift 5 language mode. |
+| Clear HLS stream, macOS CLI | PASS | Manifest HTTP 200, first displayable frame in the player layer, 1080p, playback progress, pause, seek to 30 s and resume. |
+| FairPlay test vector, macOS CLI | PASS | Manifest, SPC, license HTTP 200, CKC acceptance, displayable frame, 1080p, playback progress and controls confirmed in three separate processes. The CLI test was muted and windowless. |
+| tvOS builds | PASS | Xcode 27.2 (27B52) compiles the app and tests with the simulator SDK and the arm64 app with the device SDK. Both SDKs are version 27.2. Deployment target is tvOS 17.0. |
+| Clear HLS stream, tvOS simulator | PASS | App installed and launched. Remote control, first frame at 1.381 s, 1080p, playback progress and return to the menu confirmed in the UI test. |
+| Axinom FairPlay entry point, tvOS simulator | PASS | Certificate and test context available; manifest HTTP 200. The app then reports the simulator limitation and remains responsive. |
+| Protected hardware playback, initial version | PASS | On Apple TV 4K (3rd generation, tvOS 27.2.1), the user confirmed moving pictures and audible sound. The device log contains SPC, license response and CKC acceptance. |
+| Installation of stabilization version | PASS | Signed Personal Team build installed and freshly launched on the paired Apple TV. |
+| Stability acceptance on Apple TV, initial build | PASS for startup | The user confirmed playback after selecting a title and several repeated starts with picture and sound. |
+| Purchased Amazon.de movie | BLOCKED | No verified, Amazon-authorized way to obtain a title-bound playback context for this client identity. |
 
-Quelle und Schlussfolgerungen zum Amazon-Pfad stehen in [OpenFlix- und Amazon-Prüfung](docs/OpenFlix-Amazon.md).
+Sources and conclusions for the Amazon path are documented in [OpenFlix and Amazon review](docs/OpenFlix-Amazon.md).
 
-Der [Amazon-Kontextadapter und seine Prüfgates](docs/Amazon-Native-Playback.md) dokumentieren die implementierte Medienübergabe und die noch offene Prime-Video-Autorisierung.
+The [Amazon context adapter and validation gates](docs/Amazon-Native-Playback.md) document the implemented media handoff and unresolved Prime Video authorization.
 
-Die [isolierte LWA-Anmeldeprobe](docs/Amazon-Auth-Probe.md) enthält die Registrierungsschritte für einen eigenen Geräteclient und trennt die Account-Prüfung von Prime-Video-Dienstzugriff.
+The [isolated LWA sign-in probe](docs/Amazon-Auth-Probe.md) documents registration for a separate device client and distinguishes account verification from access to the Prime Video service.
 
-Ausgangsbefund, Startreihenfolge, Messwerte und die Hardware-Abnahmematrix stehen in [FairPlay-Stabilisierung](docs/FairPlay-Stabilisierung.md).
+The initial findings, startup sequence, measurements and hardware acceptance matrix are documented in [FairPlay stabilization](docs/FairPlay-Stabilisierung.md).
 
-## Projekt
+## Project structure
 
-| Pfad | Aufgabe |
+| Path | Purpose |
 | --- | --- |
-| [FairPlayPOC.xcodeproj](FairPlayPOC.xcodeproj/project.pbxproj) | tvOS-App und geteiltes Scheme `FairPlayPOC` |
-| [App/FairPlayPOCApp.swift](App/FairPlayPOCApp.swift) | SwiftUI-Testmenü und AVKit-Vollbildplayer |
-| [App/Playback/PlaybackContext.swift](App/Playback/PlaybackContext.swift) | Provider-Vertrag für HLS, App-Zertifikat, Content-ID und Lizenztransport |
-| [App/Playback/FairPlayKeyHandler.swift](App/Playback/FairPlayKeyHandler.swift) | Öffentliche FairPlay-APIs für SPC, CKC, Key-Erneuerungsanfragen und Abbruch |
-| [App/Playback/NativeVideoPlayer.swift](App/Playback/NativeVideoPlayer.swift) | `AVURLAsset`, Session-Lebensdauer, `AVPlayerItem`, Zeitmessung, Medienformate und Bereinigung |
-| [App/Playback/PlaybackDiagnostics.swift](App/Playback/PlaybackDiagnostics.swift) | Strukturierte Ereignisse mit relativer Zeit, Status und numerischen Fehlercodes |
-| [App/Playback/AxinomTestContext.swift](App/Playback/AxinomTestContext.swift) | Öffentlicher Testprovider mit binärem SPC/CKC-Transport |
-| [Tests/EngineProbe.swift](Tests/EngineProbe.swift) | Lokale Prüfungen und stummer macOS-CLI-Test mit demselben Playback-Kern |
-| [Tests/PlaybackUITests.swift](Tests/PlaybackUITests.swift) | Zwei Simulatorprüfungen über die tvOS-Fernbedienung |
+| [FairPlayPOC.xcodeproj](FairPlayPOC.xcodeproj/project.pbxproj) | tvOS app and shared `FairPlayPOC` scheme |
+| [App/FairPlayPOCApp.swift](App/FairPlayPOCApp.swift) | SwiftUI test menu and full-screen AVKit player |
+| [App/Playback/PlaybackContext.swift](App/Playback/PlaybackContext.swift) | Provider contract for HLS, application certificate, content ID and license transport |
+| [App/Playback/FairPlayKeyHandler.swift](App/Playback/FairPlayKeyHandler.swift) | Public FairPlay APIs for SPC, CKC, key renewal requests and cancellation |
+| [App/Playback/NativeVideoPlayer.swift](App/Playback/NativeVideoPlayer.swift) | `AVURLAsset`, session lifetime, `AVPlayerItem`, timing, media formats and cleanup |
+| [App/Playback/PlaybackDiagnostics.swift](App/Playback/PlaybackDiagnostics.swift) | Structured events with relative timing, status and numeric error codes |
+| [App/Playback/AxinomTestContext.swift](App/Playback/AxinomTestContext.swift) | Public test provider with binary SPC/CKC transport |
+| [Tests/EngineProbe.swift](Tests/EngineProbe.swift) | Local checks and muted macOS CLI test using the same playback core |
+| [Tests/PlaybackUITests.swift](Tests/PlaybackUITests.swift) | Two simulator checks using the tvOS remote control |
 
-Der Axinom-Provider lädt das öffentliche Evaluierungszertifikat und den publizierten Testtoken zur Laufzeit. Das Projekt hält die Nutzdaten im Speicher. Der HTTP-Transport verwendet eine flüchtige HTTPS-Session ohne Cookie-, Credential- und URL-Cache und lehnt Weiterleitungen ab. Die Diagnostik übernimmt weder URLs noch Header, Request- oder Response-Inhalte oder `NSError.userInfo`. Für die öffentlichen Vektoren prüft ein separater GET das Master-Manifest. Künftige Provider können AVFoundation direkt auf ihre autorisierte URL zugreifen lassen. [Axinom-Testvektoren](https://github.com/Axinom/public-test-vectors) · [Axinom AVFoundation-Integration](https://github.com/Axinom/drm-fairplay-integration-sample) · [FairPlay-Evaluierungszertifikat](https://docs.axinom.com/services/drm/license-service/fairplay/fairplay-evaluation-certificate)
+The Axinom provider loads the public evaluation certificate and published test token at runtime. The project keeps the payloads in memory. HTTP transport uses an ephemeral HTTPS session without cookie, credential or URL caches and rejects redirects. Diagnostics do not include URLs, headers, request or response bodies, or `NSError.userInfo`. A separate GET checks the master manifest for the public test vectors. Future providers may allow AVFoundation to access their authorized URL directly. [Axinom test vectors](https://github.com/Axinom/public-test-vectors) · [Axinom AVFoundation integration](https://github.com/Axinom/drm-fairplay-integration-sample) · [FairPlay evaluation certificate](https://docs.axinom.com/services/drm/license-service/fairplay/fairplay-evaluation-certificate)
 
-Apples Teststreams und Server-SDK sind separat verfügbar. Apple beschreibt die SDK-Entwicklungsnachweise als Eingaben für KSM-Tests mit Testvektoren. Für eine komplette Client-Wiedergabe sind passende Wiedergabenachweise und ein Lizenzdienst erforderlich. [FairPlay Streaming](https://developer.apple.com/streaming/fps/) · [Apple QA1967](https://developer.apple.com/library/archive/qa/qa1967/_index.html)
+Apple's test streams and server SDK are available separately. Apple describes the SDK development credentials as inputs for KSM tests using test vectors. Complete client playback requires appropriate playback credentials and a license service. [FairPlay Streaming](https://developer.apple.com/streaming/fps/) · [Apple QA1967](https://developer.apple.com/library/archive/qa/qa1967/_index.html)
 
-## Reproduzieren auf dem Mac
+## Reproducing the tests on macOS
 
-Alle Befehle laufen im Projektverzeichnis. Für die beiden Live-Läufe braucht der Prozess HTTPS-Zugriff auf die öffentlichen Axinom- und GitHub-Endpunkte.
+Run all commands from the project directory. The live test modes require HTTPS access to the public Axinom and GitHub endpoints.
 
 ```bash
 Scripts/check-local.sh
@@ -56,31 +58,31 @@ Scripts/check-local.sh
 .build/engine-probe fps
 ```
 
-| Ereignis | FPS-Lauf 1 (25.11.) | FPS-Lauf 2 (25.11.) | FPS-Lauf 3 (25.11.) |
+| Event | FPS run 1 (25 Nov) | FPS run 2 (25 Nov) | FPS run 3 (25 Nov) |
 | --- | --- | --- | --- |
-| Master-Manifest 200 | 187 ms | 163 ms | 372 ms |
-| Schlüsselanfrage und SPC | 366 / 384 ms | 398 / 416 ms | 550 / 563 ms |
-| Lizenz HTTP 200 und CKC von AVFoundation akzeptiert | 478 / 485 ms | 524 / 534 ms | 658 / 664 ms |
-| Item `readyToPlay` und erster darstellbarer Frame | 615 / 2679 ms | 631 / 2784 ms | 779 / 2878 ms |
-| Darstellung und Audiospur | 1920 × 1080, 2 Kanäle | 1920 × 1080, 2 Kanäle | 1920 × 1080, 2 Kanäle |
-| Pause, Sprung auf 30 s, Fortsetzen | PASS, bis 32 s | PASS, bis 32 s | PASS, bis 32 s |
+| Master manifest HTTP 200 | 187 ms | 163 ms | 372 ms |
+| Key request and SPC | 366 / 384 ms | 398 / 416 ms | 550 / 563 ms |
+| License HTTP 200 and CKC accepted by AVFoundation | 478 / 485 ms | 524 / 534 ms | 658 / 664 ms |
+| Item `readyToPlay` and first displayable frame | 615 / 2679 ms | 631 / 2784 ms | 779 / 2878 ms |
+| Video dimensions and audio track | 1920 × 1080, 2 channels | 1920 × 1080, 2 channels | 1920 × 1080, 2 channels |
+| Pause, seek to 30 s, resume | PASS, up to 32 s | PASS, up to 32 s | PASS, up to 32 s |
 
-Die Zeitangaben beginnen jeweils beim Start des Versuchs. In allen drei FPS-Läufen meldete die Quelle 734,167 s Gesamtdauer und der Player rund zwei Sekunden kontinuierlichen Fortschritt vor und nach dem Sprung. AVFoundation meldete die Spurformate `qavc` und `qaac`. Die separate Playlist-Prüfung bestätigte für je eine Video- und Audio-Variante HTTP 200, CMAF-Initialisierung und die Apple-FairPlay-Signalisierung mit SAMPLE-AES. Die sichtbare Bild- und hörbare Tonausgabe wird auf dem Fernseher bestätigt. Ein früherer Lauf hatte bei der Schlüssel-ID abgebrochen. Die Korrektur erhält die vom System gelieferte SKD-Zeichenfolge bytegetreu, bevor der Provider die Content-ID ableitet.
+Timing is relative to the beginning of each experiment. In all three FPS runs, the source reported a total duration of 734.167 s, and the player reported approximately two seconds of continuous progress before and after the seek. AVFoundation reported the track formats `qavc` and `qaac`. The separate playlist check confirmed HTTP 200, CMAF initialization and Apple FairPlay signaling with SAMPLE-AES for one video and one audio variant. Visible picture and audible sound are verified on the television. An earlier run had stopped at the key identifier. The correction preserves the system-provided SKD string byte for byte before the provider derives the content ID.
 
-Die macOS-Gegenprobe am 27. November bestätigte SPC, Lizenz HTTP 200, CKC-Annahme bei 4,980 s, einen darstellbaren Frame und 1080p. Pause, Sprung auf 30 s und Fortsetzen bis 32 s funktionierten erneut.
+The macOS cross-check on 27 November confirmed SPC, license HTTP 200, CKC acceptance at 4.980 s, a displayable frame and 1080p. Pause, seek to 30 s and resume to 32 s worked again.
 
 ## Simulator
 
-Der erste Simulatorlauf zeigte, dass `AVContentKeySession(keySystem: .fairPlayStreaming)` auf tvOS Simulator 27.2 eine Objective-C-Ausnahme wirft. Die App lädt im Simulator jetzt den öffentlichen Testkontext und das Manifest und meldet `fairplay_unavailable stage=keySession`, bevor sie die Session anlegt. Im Gerätebuild fügt der Player sein URL-Asset weiterhin der FairPlay-Session hinzu und reicht den nativen SPC über den Axinom-Transport an deren Lizenzdienst. [Apple zur Session-Initialisierung](https://developer.apple.com/documentation/avfoundation/avcontentkeysession/init%28keysystem%3A%29)
+The first simulator run showed that `AVContentKeySession(keySystem: .fairPlayStreaming)` throws an Objective-C exception on tvOS Simulator 27.2. In the simulator, the app now loads the public test context and manifest and reports `fairplay_unavailable stage=keySession` before creating the session. In the device build, the player continues to add its URL asset to the FairPlay session and passes the native SPC through the Axinom transport to its license service. [Apple on session initialization](https://developer.apple.com/documentation/avfoundation/avcontentkeysession/init%28keysystem%3A%29)
 
-Beide UI-Tests bestanden im tvOS-27.2-Simulator **Apple TV 4K (4. Generation, 1080p)**. Das klare Video meldete nach 3,433 s rund zwei Sekunden kontinuierlichen Wiedergabefortschritt. Die beobachtete AAC-Spur hatte zwei Kanäle. Hörbarer Ton wurde im Simulator nicht geprüft. Xcode-Befund und Messwerte liegen lokal unter `.build/tvos-ui-02.xcresult` und `.build/tvos-simulator-events.log`.
+Both UI tests passed in the tvOS 27.2 simulator **Apple TV 4K (4th generation, 1080p)**. Clear video reported approximately two seconds of continuous playback progress after 3.433 s. The observed AAC track had two channels. Audible sound was not tested in the simulator. The Xcode results and measurements are stored locally under `.build/tvos-ui-02.xcresult` and `.build/tvos-simulator-events.log`.
 
 ```bash
 xcodebuild -version
 xcodebuild -showsdks
 xcrun simctl list devices available
 
-SIM_ID='<UDID eines Apple-TV-Simulators aus der Liste>'
+SIM_ID='<UDID of an Apple TV simulator from the list>'
 xcrun simctl bootstatus "$SIM_ID" -b
 xcodebuild -project FairPlayPOC.xcodeproj -scheme FairPlayPOC -configuration Debug \
   -destination "platform=tvOS Simulator,id=$SIM_ID" \
@@ -90,9 +92,9 @@ xcrun simctl install "$SIM_ID" .build/DerivedData-tvOS-sim/Build/Products/Debug-
 xcrun simctl launch "$SIM_ID" org.playbacklab.FairPlayPOC
 ```
 
-## Physisches Apple TV 4K
+## Physical Apple TV 4K
 
-Der unsignierte Build prüft den Gerätecode separat und erzeugt `.build/DerivedData-tvOS-device/Build/Products/Debug-appletvos/FairPlayPOC.app`. Für den Live-Test benötigt Apple TV HTTPS-Zugriff auf Axinom und den öffentlichen Testvektor auf GitHub.
+The unsigned build checks the device code separately and produces `.build/DerivedData-tvOS-device/Build/Products/Debug-appletvos/FairPlayPOC.app`. For the live test, Apple TV requires HTTPS access to Axinom and the public test vector on GitHub.
 
 ```bash
 xcodebuild -project FairPlayPOC.xcodeproj -scheme FairPlayPOC -configuration Debug \
@@ -101,17 +103,17 @@ xcodebuild -project FairPlayPOC.xcodeproj -scheme FairPlayPOC -configuration Deb
 xcrun devicectl list devices
 ```
 
-1. **Koppeln.** Mac und Apple TV 4K ins gleiche lokale Netz bringen. Auf Apple TV **Einstellungen > Fernbedienungen und Geräte > Remote-App und Geräte** öffnen. Am Mac **Xcode > Open Developer Tool > Device Hub** öffnen und über **+** die Gerätekopplung starten. Apple TV auswählen und den am TV angezeigten Code in Xcode eingeben. Falls Xcode zur Bestätigung auffordert, am Gerät freigeben und warten, bis Apple TV als verfügbares Ziel erscheint. [Apple zur Kopplung im Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub)
-2. **Signieren.** In **Xcode > Settings > Accounts** einen Apple Account hinzufügen. Im Target **FairPlayPOC > Signing & Capabilities** automatische Signierung aktiviert lassen und ein verfügbares Entwicklungsteam auswählen. Apple dokumentiert für lokale Gerätetests auch **Personal Team**. Xcode benötigt ein **Apple Development**-Zertifikat mit privatem Schlüssel, die Geräte-Registrierung und ein Entwicklungsprofil für dieses Gerät und den Bundle Identifier. Xcode kann das bei der automatischen Signierung verwalten. Falls `org.playbacklab.FairPlayPOC` nicht registrierbar ist, einen eindeutigen Bundle Identifier verwenden. [Apple zum Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) · [Apple zur Entwicklungsbereitstellung](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/)
-3. **Installieren.** `open -a Xcode FairPlayPOC.xcodeproj` ausführen. Das gekoppelte Apple TV als Ziel auswählen und **Run** ausführen. Xcode baut, signiert, installiert und startet die App. Der aktuelle Geräte-Build wurde mit automatischer Personal-Team-Signierung installiert. [Apple zu Build und Run](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
-4. **FairPlay prüfen.** **FairPlay-Testvideo** einmal wählen. Die Sequenz aus `player_ready`, `player_presented` und `playback_start_requested` führt ohne weiteren Tastendruck zu `playback_began` und `playback_progressing`. Zusätzlich CKC-Annahme und `first_frame_displayable` prüfen. Auf dem Panasonic mindestens 20 s bewegtes Bild und hörbaren Ton direkt bestätigen.
-5. Mit der Fernbedienung pausieren, drei Sekunden warten und prüfen, dass die Zeit stehen bleibt. Auf ungefähr 60 s springen, weiterlaufen lassen und weitere fünf Sekunden Bild, Ton und Zeitfortschritt bestätigen. Zurück ins Testmenü gehen, das FairPlay-Testvideo neu starten und den erneuten Bild-/Tonstart vermerken.
-6. Bereinigte Ereignisse anzeigen lassen, etwa in Console mit dem Subsystem `org.playbacklab.FairPlayPOC` und der Kategorie `experiment`. Nur Status, relative Zeiten, sichtbare Auflösung, verfügbares Spurformat und die Vor-Ort-Beobachtungen notieren. `a` und `b` bedeuten bei Fehlern Domänengruppe und Code, bei Zeitfortschritt Position und kontinuierliche Dauer in Millisekunden, bei Auflösung Breite und Höhe und bei Formatereignissen FourCC und ggf. Kanäle. Fehlergruppen sind 1 Eingabe/HTTP, 2 URL-Transport, 3 AVFoundation, 4 OSStatus, 0 sonstige.
+1. **Pair the device.** Connect the Mac and Apple TV 4K to the same local network. On Apple TV, open **Settings > Remotes and Devices > Remote App and Devices**. On the Mac, open **Xcode > Open Developer Tool > Device Hub** and use **+** to start device pairing. Select Apple TV and enter the code displayed on the television in Xcode. If Xcode requests confirmation, approve it on the device and wait for Apple TV to appear as an available destination. [Apple on pairing in Device Hub](https://developer.apple.com/documentation/xcode/managing-your-simulated-and-physical-devices-in-device-hub)
+2. **Sign the app.** Add an Apple Account under **Xcode > Settings > Accounts**. In the **FairPlayPOC > Signing & Capabilities** target, leave automatic signing enabled and select an available development team. Apple also documents the **Personal Team** option for local device testing. Xcode requires an **Apple Development** certificate with its private key, device registration and a development provisioning profile for the device and bundle identifier. Automatic signing can manage this. If `org.playbacklab.FairPlayPOC` cannot be registered, use a unique bundle identifier. [Apple on Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account) · [Apple on development provisioning](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/)
+3. **Install.** Run `open -a Xcode FairPlayPOC.xcodeproj`. Select the paired Apple TV as the destination and choose **Run**. Xcode builds, signs, installs and launches the app. The historical device build was installed using automatic Personal Team signing. [Apple on Build and Run](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
+4. **Test FairPlay.** Select **FairPlay-Testvideo** (FairPlay test video) once. The sequence of `player_ready`, `player_presented` and `playback_start_requested` leads to `playback_began` and `playback_progressing` without another button press. Also check CKC acceptance and `first_frame_displayable`. Confirm at least 20 seconds of moving picture and audible sound directly on the television.
+5. Pause using the remote control, wait three seconds and confirm that playback time remains unchanged. Seek to approximately 60 s, resume and confirm another five seconds of picture, sound and playback progress. Return to the test menu, start the FairPlay test video again and record whether picture and sound resume.
+6. View sanitized events, for example in Console using subsystem `org.playbacklab.FairPlayPOC` and category `experiment`. Record only status, relative timing, visible resolution, available track format and on-device observations. For errors, `a` and `b` indicate the domain group and code; for playback progress, the position and continuous duration in milliseconds; for resolution, width and height; for format events, FourCC and channel count where available. Error groups are 1 for input/HTTP, 2 for URL transport, 3 for AVFoundation, 4 for OSStatus and 0 for other errors.
 
-Ein Testlauf gilt auf Apple TV als PASS, wenn AVFoundation die CKC bestätigt und auf dem Panasonic bewegtes Bild, hörbarer Ton sowie stabiler Fortschritt nach Pause und Sprung zu sehen sind. Den Status je Schritt als PASS, FAIL, BLOCKED oder NOT TESTED erfassen.
+An Apple TV run is considered a PASS when AVFoundation confirms CKC acceptance and the television shows moving pictures, audible sound and stable playback progress after pausing and seeking. Record the status of each step as PASS, FAIL, BLOCKED or NOT TESTED.
 
-Für den Amazon-Kauffilm denselben Gerätetest erst mit einem von Amazon für diese tvOS-App freigegebenen Kontext durchführen. Der gekaufte Hauptfilm sollte über das Amazon.de-Konto berechtigt und zum Messzeitpunkt idealerweise außerhalb des Prime-Abos sein. Kaufberechtigung, Hauptfilm und Geräteausgabe vor Ort bestätigen. Format und Kanäle nur bei vorhandenen Beobachtungen eintragen.
+Only perform the equivalent test with a purchased Amazon movie once an Amazon-approved context for this tvOS app is available. The feature must be entitled through the Amazon.de account and should ideally be outside the Prime subscription at the time of measurement. Confirm purchase entitlement, feature playback and device output directly. Record format and channel count only where observed.
 
-## Kanonischer Forschungsstand
+## Canonical research baseline
 
-Der [Forschungsstand vom 28. November 2026](docs/REFERENCE_BASELINE.md) verlinkt den vollständigen forensischen Audit, das Register mit 69 Evidenz-IDs und den Reset Point für die Fortsetzung. Das native tvOS-Projekt bleibt aktiv.
+The [research baseline of 28 November 2026](docs/REFERENCE_BASELINE.md) links to the complete forensic audit, the register of 69 evidence IDs and the project reset point. These are historical records; the current project status is stated at the top of this README.
